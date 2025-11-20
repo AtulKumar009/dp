@@ -1,0 +1,41 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+using System.Threading.Tasks;
+
+namespace HIT.Common.DTOs
+{
+    public class EmployeeSalaryExportDto1
+    {
+       
+        
+        public string EmployeeCode { get; set; } = string.Empty;
+        public string EmployeeName { get; set; } = string.Empty;
+
+        // Earnings
+        public decimal BasicSalary { get; set; }
+        public decimal HRA { get; set; }
+        public decimal ConveyanceAllowance { get; set; }
+        public decimal FixedAllowance { get; set; }
+        public decimal Bonus { get; set; }
+        public decimal Arrears { get; set; }
+        public decimal OvertimeRate { get; set; }
+        public decimal LeaveEncashment { get; set; }
+        public decimal SpecialAllowance { get; set; }
+
+        // Deductions
+        public decimal PFEmployee { get; set; }
+        public decimal ESICEmployee { get; set; }
+        public decimal ProfessionalTax { get; set; }
+        public decimal TDS { get; set; }
+        public decimal LoanRepayment { get; set; }
+        public decimal OtherDeductions { get; set; }
+
+        // Calculated Totals
+        public decimal GrossEarnings { get; set; }
+        public decimal TotalDeductions { get; set; }
+        public decimal NetSalary { get; set; }
+        public decimal CTC { get; set; }
+    }
+}

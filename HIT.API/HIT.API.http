@@ -1,0 +1,6 @@
+@HIT.API_HostAddress = http://localhost:5023
+
+GET {{HIT.API_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###
