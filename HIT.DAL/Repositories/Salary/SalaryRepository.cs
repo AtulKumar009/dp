@@ -68,8 +68,9 @@ namespace HIT.DAL.Repositories.Salary
       decimal specialAllowance,
       decimal adjustedOTHours,
       decimal adjustedOTAmount,
-      decimal overflowHours,      
-      decimal overflowAmount      
+      decimal overflowHours,
+      decimal overflowAmount,
+      decimal bonus 
   )
         {
             try
@@ -85,6 +86,7 @@ namespace HIT.DAL.Repositories.Salary
             AdjustedOvertimeAmount = @adjustedOTAmount,
             OverflowHours = @overflowHours,
             OverflowAmount = @overflowAmount,
+            Bonus = @bonus, 
             UpdatedAt = GETUTCDATE()
         WHERE SalaryId = @salaryId";
 
@@ -98,6 +100,7 @@ namespace HIT.DAL.Repositories.Salary
                     adjustedOTAmount,
                     overflowHours,
                     overflowAmount,
+                    bonus,    
                     salaryId
                 });
             }

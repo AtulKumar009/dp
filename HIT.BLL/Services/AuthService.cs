@@ -32,6 +32,7 @@ namespace HIT.BLL.Services
         private readonly ITokenHelper _tokenHelper;
         private readonly ILogger<AuthService> _logger;
         private readonly IEmailService _emailService;
+        private readonly IEmployeeRoleMappingService _employeeRoleMappingService;
         private readonly ISmsService _smsService;
         private readonly ICloudinaryService _cloudinaryService;
         private readonly ISubscriptionRepository subscriptionRepository;
@@ -43,7 +44,8 @@ namespace HIT.BLL.Services
        private readonly IHttpContextAccessor _httpContextAccessor;
         private readonly IRoleService _roleService;
         public readonly ISubscriptionRepository _subscriptionRepo;
-
+        private readonly IEmployeeService _employeeService;
+        
 
         private const string PhonePattern = @"^[6-9]\d{9}$";
         private const string PhoneWithCountryCodePattern = @"^\+91[6-9]\d{9}$";
@@ -56,9 +58,11 @@ namespace HIT.BLL.Services
             IEmailService emailService,
             ISmsService smsService,
             ICloudinaryService cloudinaryService,
+            IEmployeeRoleMappingService employeeRoleMappingService,
             GeoLocationService geoService,
             IHttpContextAccessor httpContext,
             ILogger<AuthService> logger,
+            IEmployeeService employeeService,
              IModuleRepository moduleRepo, 
              ISubscriptionRepository subscriptionRepository,
     IPermissionRepository permissionRepo ,  
@@ -74,8 +78,10 @@ namespace HIT.BLL.Services
             _tokenHelper = tokenHelper;
             _emailService = emailService;
             _subscriptionRepo= subscriptionRepo;
+            _roleService = roleService;
             _smsService = smsService;
             _cloudinaryService = cloudinaryService;
+            _employeeRoleMappingService = employeeRoleMappingService;
             _tokenManager = tokenManager;
             _geoService = geoService;
             _logger= logger;
@@ -85,6 +91,7 @@ namespace HIT.BLL.Services
             _permissionRepo = permissionRepo;    
             _httpContextAccessor = httpContextAccessor;
             _roleService = roleService;
+            _employeeService= employeeService;
 
         }
 
@@ -195,6 +202,74 @@ It expires in 10 mins. Use it to verify your account.
                     User = null,
                     Message = $"Signup failed: {ex.Message}"
                 };
+            }
+        }
+        public async Task<CreateUserFromEmployeeResponse> AddUserFromEmployeeAsync(CreateUserFromEmployeeRequest request)
+        {
+            using var scope = _logger.BeginScope("AddUserFromEmployee|EmpId:{EmployeeId}", request.EmployeeId);
+
+            try
+            {
+                _logger.LogInformation("START: Adding User from EmployeeId={EmployeeId}", request.EmployeeId);
+
+                // 1️⃣ Fetch Employee
+                var emp = await _employeeService.GetByIdAsync(request.EmployeeId);
+                if (emp == null)
+                {
+                    _logger.LogWarning("Employee not found. EmployeeId={EmployeeId}", request.EmployeeId);
+                    throw new Exception("Employee not found.");
+                }
+
+                if (string.IsNullOrEmpty(emp.WorkEmail))
+                {
+                    throw new Exception("Employee does not have a valid email.");
+                }
+
+                // 2️⃣ Check if user already exists
+                var existingUser = await _userRepo.GetByEmailOrPhoneAsync(emp.WorkEmail);
+                if (existingUser != null)
+                {
+                    throw new Exception("User already exists for this employee.");
+                }
+
+                // 3️⃣ Get employee login password
+                var empLogin = await _userRepo.GetEmployeeLoginAsync(emp.Id);
+
+                if (empLogin == null)
+                    throw new Exception("Employee has not set a login password yet.");
+
+                // Password is already hashed in EmployeeLogin table
+                var hash = empLogin.PasswordHash;
+
+                // 4️⃣ Create User table entry
+                var newUser = new User
+                {
+                    Name = emp.FullName,
+                    EmailOrPhone = emp.WorkEmail,
+                    PasswordHash = hash, // Reuse same hashed password
+                    CompanyId = emp.CompanyId,
+                    Role = request.Role,
+                    IsVerified = true,
+                    CreatedAt = DateTime.UtcNow
+                };
+
+                var createdUser = await _userRepo.CreateUserAsyncw(newUser);
+
+                _logger.LogInformation("SUCCESS: User created from Employee. UserId={UserId}", createdUser.UserId);
+
+                return new CreateUserFromEmployeeResponse
+                {
+                    UserId = createdUser.UserId,
+                    EmployeeId = emp.Id,
+                    Email = createdUser.EmailOrPhone,
+                    Role = createdUser.Role,
+                    Message = "Employee successfully converted to system user."
+                };
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "FAILED: Unable to create user from employee. EmpId={EmployeeId}", request.EmployeeId);
+                throw new Exception("Unable to create user from employee. " + ex.Message);
             }
         }
 
@@ -319,33 +394,78 @@ Please change your password on first login.
         }
 
 
-
         public async Task<BaseResponse> ForgotPasswordAsync(ForgotPasswordRequest request)
         {
-            request.EmailOrPhone = NormalizePhone(request.EmailOrPhone);
+            try
+            {
+                // 1️⃣ Validate request object
+                if (request == null)
+                    return new BaseResponse { Message = "Request cannot be empty." };
 
-            var user = await _userRepo.GetByEmailOrPhoneAsync(request.EmailOrPhone)
-                ?? throw new Exception("User not found.");
+                if (string.IsNullOrWhiteSpace(request.EmailOrPhone))
+                    return new BaseResponse { Message = "Please provide a valid email or phone number." };
 
-            var otp = new Random().Next(1000, 9999).ToString();
-            await _otpRepo.SaveOtpAsync(request.EmailOrPhone, otp);
+                // 2️⃣ Normalize phone
+                request.EmailOrPhone = NormalizePhone(request.EmailOrPhone);
 
-            if (Regex.IsMatch(request.EmailOrPhone, PhoneWithCountryCodePattern))
-                await _smsService.SendSmsAsync(request.EmailOrPhone);
-            else
-                await _emailService.SendEmailAsync(
-                    request.EmailOrPhone,
-                    "Reset Password OTP",
-                    $"<p>🔐 Your password reset OTP is: <strong>{otp}</strong></p>"
-                );
+                // 3️⃣ Validate format
+                bool isPhone = Regex.IsMatch(request.EmailOrPhone, PhoneWithCountryCodePattern);
+                bool isEmail = Regex.IsMatch(request.EmailOrPhone,
+                    @"^[^@\s]+@[^@\s]+\.[^@\s]+$", RegexOptions.IgnoreCase);
 
-            return new BaseResponse { Message = "OTP sent for password reset." };
+                if (!isPhone && !isEmail)
+                    return new BaseResponse { Message = "Invalid email or phone number format." };
+
+                // 4️⃣ Check if user exists
+                var user = await _userRepo.GetByEmailOrPhoneAsync(request.EmailOrPhone);
+                if (user == null)
+                    return new BaseResponse { Message = "No account found with the provided email or phone." };
+
+                // 5️⃣ Generate OTP
+                var otp = new Random().Next(1000, 9999).ToString();
+
+                // 6️⃣ Save OTP
+                await _otpRepo.SaveOtpAsync(request.EmailOrPhone, otp);
+
+                // 7️⃣ Send OTP via SMS or Email
+                if (isPhone)
+                {
+                    await _smsService.SendSmsAsync(request.EmailOrPhone); // keeping interface same
+                }
+                else
+                {
+                    await _emailService.SendEmailAsync(
+                        request.EmailOrPhone,
+                        "Reset Password OTP",
+                        $@"
+<div style='font-family: Arial, sans-serif; background-color: #000000; color: #FFD700; padding: 20px; border-radius: 10px; max-width: 600px; margin: auto;'>
+    <h2 style='color: #FFD700; text-align: center;'>🔐 Password Reset OTP</h2>
+    <p style='font-size: 16px; text-align: center;'>Your OTP to reset your password is:</p>
+    <p style='font-size: 28px; font-weight: bold; color: #FFA500; text-align: center; background-color: #111111; padding: 10px 0; border-radius: 5px;'>{otp}</p>
+    <p style='font-size: 14px; text-align: center; color: #FFFFFF; margin-top: 20px;'>If you did not request a password reset, please ignore this email.</p>
+    <hr style='border: 1px solid #FFD700;'/>
+    <p style='font-size: 12px; text-align: center; color: #CCCCCC;'>© {DateTime.Now.Year} Your Company. All rights reserved.</p>
+</div>"
+                    );
+                }
+
+                return new BaseResponse { Message = "OTP sent for password reset." };
+            }
+            catch (Exception ex)
+            {
+                // 8️⃣ Log actual error for debugging
+                Console.WriteLine($"[ForgotPassword Error]: {ex}");
+                // Return friendly message to user
+                return new BaseResponse { Message = "Failed to send OTP. Please try again later." };
+            }
         }
+
 
         public async Task<AuthResponse> VerifyOtpAsync(OtpVerifyRequest request)
         {
             try
             {
+                // Normalize phone
                 request.EmailOrPhone = NormalizePhone(request.EmailOrPhone);
                 var isPhone = Regex.IsMatch(request.EmailOrPhone, PhoneWithCountryCodePattern);
 
@@ -355,14 +475,25 @@ Please change your password on first login.
                     : await _otpRepo.ValidateOtpAsync(request.EmailOrPhone, request.Otp);
 
                 if (!isValid)
-                    throw new Exception("Invalid or expired OTP.");
+                    return new AuthResponse
+                    {
+                        Message = "OTP is invalid or has expired. Please request a new one.",
+                        SubscriptionActive = false,
+                        SubscriptionMessage = "Unable to verify subscription."
+                    };
 
                 if (!isPhone)
                     await _otpRepo.MarkOtpUsedAsync(request.EmailOrPhone, request.Otp);
 
                 // 2️⃣ Get user
-                var user = await _userRepo.GetByEmailOrPhoneAsync(request.EmailOrPhone)
-                    ?? throw new Exception("User not found.");
+                var user = await _userRepo.GetByEmailOrPhoneAsync(request.EmailOrPhone);
+                if (user == null)
+                    return new AuthResponse
+                    {
+                        Message = "No user found with the provided email or phone.",
+                        SubscriptionActive = false,
+                        SubscriptionMessage = "Unable to verify subscription."
+                    };
 
                 // 3️⃣ Check subscription status
                 var subscription = await _subscriptionRepo.GetSubscriptionsByUserIdAsync(user.UserId);
@@ -395,7 +526,7 @@ Please change your password on first login.
                 await _userRepo.UpdateUserAsync(user);
                 await GrantAllPermissionsForUserAsync(user.UserId, user.CompanyId ?? 0);
 
-                // 6️⃣ Generate JWT with null CompanyId
+                // 6️⃣ Generate JWT
                 var userForToken = new User
                 {
                     UserId = user.UserId,
@@ -409,7 +540,7 @@ Please change your password on first login.
                 var token = _tokenHelper.GenerateJwt(userForToken);
                 var refreshToken = await _tokenManager.GenerateAndSaveRefreshToken(user.UserId);
 
-                // 7️⃣ Return full response
+                // 7️⃣ Return success
                 return new AuthResponse
                 {
                     User = new UserDTO
@@ -431,19 +562,19 @@ Please change your password on first login.
             }
             catch (Exception ex)
             {
+                // Log the actual exception for debugging
                 _logger.LogError(ex, "Error verifying OTP for {EmailOrPhone}", request.EmailOrPhone);
 
+                // Return only a friendly message on failure
                 return new AuthResponse
                 {
-                    User = null,
-                    Token = null,
-                    RefreshToken = null,
-                    Message = $"OTP verification failed: {ex.Message}",
+                    Message = "Something went wrong while verifying the OTP. Please try again.",
                     SubscriptionActive = false,
                     SubscriptionMessage = "Unable to verify subscription."
                 };
             }
         }
+
 
 
         public async Task<BaseResponseWithResetToken> VerifyResetOtpAndGetTokenAsync(OtpVerifyRequest request)
@@ -829,7 +960,12 @@ Please change your password on first login.
 
                 // Step 6: Save to DB
                 Console.WriteLine($"🔹 Saving password for EmployeeId={payload.EmployeeId}...");
-                await _userRepo.SavePasswordAsync(payload.EmployeeId, hashedPassword);
+               
+
+                    await _userRepo.SavePasswordAsync(payload.EmployeeId, hashedPassword);
+
+                   
+
                 Console.WriteLine("✅ Password saved successfully.");
             }
             catch (Exception ex)
@@ -841,6 +977,7 @@ Please change your password on first login.
             Console.WriteLine("✅ [Service] SetupEmployeePasswordAsync() COMPLETED");
             return new BaseResponse { Message = "Password set successfully." };
         }
+        
         public async Task<EmployeeLoginResponse?> EmployeeLoginAsync(EmployeeLoginRequest request)
         {
             var employee = await _userRepo.GetByEmailAsync(request.Email);

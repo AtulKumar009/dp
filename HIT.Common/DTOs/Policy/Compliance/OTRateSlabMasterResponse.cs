@@ -18,8 +18,8 @@ namespace HIT.Common.DTOs.Policy.Compliance
         public int? GraceMinutesBeforeOT { get; set; }
         public DateTime EffectiveFrom { get; set; }
         public DateTime? EffectiveTo { get; set; }
-        public int? SpecialAllowancePolicyId { get; set; }
-        public int? BonusPolicyId { get; set; }
+        public int PaymentAdjustmentId { get; set; }                  // PK
+
         public decimal? MaxOTHours { get; set; }
         public string? OverflowHandlingType { get; set; }
         public int? OverflowPolicyId { get; set; }
@@ -35,6 +35,7 @@ namespace HIT.Common.DTOs.Policy.Compliance
         public DateTime? UpdatedOn { get; set; }
         public DateTime CreatedDate { get; set; }
         public DateTime? UpdatedDate { get; set; }
+        public int CompanyId { get; set; }
     }
     }
 

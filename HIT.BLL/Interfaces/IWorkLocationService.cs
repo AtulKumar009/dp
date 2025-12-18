@@ -11,7 +11,7 @@ namespace HIT.BLL.Interfaces
         Task<bool> UpdateAsync(int id, WorkLocationRequest request);
         Task<bool> DeleteAsync(int id);
         Task<WorkLocationResponse?> GetByIdAsync(int id, int companyId);
-        Task<List<WorkLocationResponse>> GetAllAsync(int companyId);
+        Task<List<WorkLocationResponse>> GetAllAsync();
         Task<byte[]> ExportToExcelAsync(int companyId);
         Task<WorkLocationImportResult> ImportFromExcelAsync(Stream fileStream, int companyId);
         int GetCurrentCompanyId(); // make this public for controller usage

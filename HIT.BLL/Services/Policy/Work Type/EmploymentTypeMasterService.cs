@@ -4,6 +4,7 @@ using HIT.Common.Interfaces;
 using HIT.DAL.Interfaces.Policy.Work_Type;
 using HIT.DAL.Models.Policy.Work_Type;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -17,17 +18,20 @@ namespace HIT.BLL.Services.Policy.Work_Type
     public class EmploymentTypeMasterService : IEmploymentTypeMasterService
     {
         private readonly IEmploymentTypeMasterRepository _repository;
+        private readonly ILogger<EmploymentTypeMasterService> _logger;
         private readonly IHttpContextAccessor _httpContextAccessor;
         private readonly ITokenHelper _tokenHelper;
 
         public EmploymentTypeMasterService(
             IEmploymentTypeMasterRepository repository,
+            ILogger<EmploymentTypeMasterService> logger,
              ITokenHelper tokenHelper,
             IHttpContextAccessor httpContextAccessor
             )
         {
             _repository = repository;
             _tokenHelper = tokenHelper;
+            _logger = logger;
             _httpContextAccessor = httpContextAccessor;
         }
         private int GetCurrentCompanyId()
@@ -71,7 +75,7 @@ namespace HIT.BLL.Services.Policy.Work_Type
                 EmploymentTypeName = model.EmploymentTypeName,
                 Description = model.Description,
                 IsActive = model.IsActive,
-                CreatedBy = model.CreatedBy,
+                CreatedBy = (int)model.CreatedBy,
                 CreatedAt = model.CreatedAt,
                 CompanyId=model.CompanyId
             };
@@ -80,19 +84,39 @@ namespace HIT.BLL.Services.Policy.Work_Type
         public async Task<IEnumerable<EmploymentTypeMasterResponse>> GetAllEmploymentTypesAsync()
         {
             int companyId = GetCurrentCompanyId();
-            var list = await _repository.GetAllEmploymentTypesAsync(companyId);
-            return list.Select(e => new EmploymentTypeMasterResponse
+            _logger.LogInformation("Fetching all employment types for CompanyId={CompanyId}", companyId);
+
+            try
             {
-                EmploymentTypeId = e.EmploymentTypeId,
-                EmploymentTypeName = e.EmploymentTypeName,
-                Description = e.Description,
-                IsActive = e.IsActive,
-                CreatedBy = e.CreatedBy,
-                CreatedAt = e.CreatedAt,
-                UpdatedBy = e.UpdatedBy,
-                UpdatedAt = e.UpdatedAt,
-                CompanyId=e.CompanyId
-            });
+                var list = await _repository.GetAllEmploymentTypesAsync(companyId);
+
+                if (list == null || !list.Any())
+                {
+                    _logger.LogWarning("No employment types found for CompanyId={CompanyId}", companyId);
+                    return Enumerable.Empty<EmploymentTypeMasterResponse>();
+                }
+
+                var response = list.Select(e => new EmploymentTypeMasterResponse
+                {
+                    EmploymentTypeId = e.EmploymentTypeId,
+                    EmploymentTypeName = e.EmploymentTypeName ?? string.Empty,
+                    Description = e.Description ?? string.Empty,
+                    IsActive = e.IsActive,
+                    CreatedBy = e.CreatedBy ?? 0,      // safely handle null
+                    CreatedAt = e.CreatedAt,
+                    UpdatedBy = e.UpdatedBy ?? 0,      // safely handle null
+                    UpdatedAt = e.UpdatedAt,
+                    CompanyId = e.CompanyId
+                }).ToList();
+
+                _logger.LogInformation("Fetched {Count} employment types for CompanyId={CompanyId}", response.Count, companyId);
+                return response;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error fetching employment types for CompanyId={CompanyId}", companyId);
+                throw new Exception("Error fetching employment types: " + ex.Message, ex);
+            }
         }
 
         public async Task<EmploymentTypeMasterResponse?> GetEmploymentTypeByIdAsync(int id)
@@ -108,9 +132,9 @@ namespace HIT.BLL.Services.Policy.Work_Type
                 EmploymentTypeName = model.EmploymentTypeName,
                 Description = model.Description,
                 IsActive = model.IsActive,
-                CreatedBy = model.CreatedBy,
+                CreatedBy = (int)model.CreatedBy,
                 CreatedAt = model.CreatedAt,
-                UpdatedBy = model.UpdatedBy,
+                UpdatedBy = (int)model.UpdatedBy,
                 UpdatedAt = model.UpdatedAt,
                 CompanyId = model.CompanyId
             };

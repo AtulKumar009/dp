@@ -18,6 +18,7 @@ using Microsoft.Extensions.Logging;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Security.Claims;
 using System.Threading.Tasks;
 
 namespace HIT.BLL.Services.Attendance
@@ -61,27 +62,99 @@ namespace HIT.BLL.Services.Attendance
             _locationService = locationService;
             _employeeOTPermissionRepository = employeeOTPermissionRepository;
         }
-
-        public async Task<AttendanceResponse> CreateAttendanceAsync(
-       CreateAttendanceRequest request,
-       double? latitude,
-       double? longitude,
-       double? accuracyMeters = null,
-       string? source = null,
-       string? address = null,
-       string? city = null,
-       string? state = null,
-       string? country = null,
-       string? postalCode = null,
-       string? locationType = null,
-       string? deviceInfo = null,
-       string? ipAddress = null,
-       DateTime? capturedAt = null,
-       string? remarks = null)
+        private int GetCurrentUserId()
         {
+            var userIdClaim = _httpContextAccessor.HttpContext?.User?
+                .Claims.FirstOrDefault(c => c.Type == ClaimTypes.NameIdentifier)?.Value;
+
+            if (string.IsNullOrEmpty(userIdClaim) || !int.TryParse(userIdClaim, out int userId))
+                throw new UnauthorizedAccessException("User ID not found in token or invalid.");
+
+            return userId;
+        }
+        public async Task<List<MonthlyAttendanceSummary>> GetAllMonthlyAttendanceSummariesAsync()
+        {
+            int companyId = GetCurrentCompanyId();
+
+
             try
             {
-                int companyId = GetCurrentCompanyId();
+                var summaries = await _attendanceRepository.GetAllMonthlyAttendanceSummariesAsync(companyId);
+
+                if (summaries == null || !summaries.Any())
+                    throw new UserFriendlyException(404, "No monthly attendance summaries found for the given company.");
+
+                return summaries;
+            }
+            catch (UserFriendlyException)
+            {
+                // Pass through known validation/friendly exceptions
+                throw;
+            }
+            catch (Exception ex)
+            {
+                // Wrap unexpected exceptions with a clear message
+                throw new UserFriendlyException(500, $"Failed to retrieve monthly attendance summaries. Details: {ex.Message}");
+            }
+        }
+
+        public async Task<AttendanceResponse> CreateAttendanceAsync(
+        CreateAttendanceRequest request,
+        double? latitude,
+        double? longitude,
+        double? accuracyMeters = null,
+        string? source = null,
+        string? address = null,
+        string? city = null,
+        string? state = null,
+        string? country = null,
+        string? postalCode = null,
+        string? locationType = null,
+        string? deviceInfo = null,
+        string? ipAddress = null,
+        DateTime? capturedAt = null,
+        string? remarks = null)
+        {
+
+            int companyId = GetCurrentCompanyId();
+
+            if (request == null)
+                throw new UserFriendlyException(400, "Request payload cannot be null.");
+
+            if (request.EmployeeId <= 0)
+                throw new UserFriendlyException(400, "Invalid EmployeeId.");
+
+            if (request.AttendanceDate == default)
+                throw new UserFriendlyException(400, "AttendanceDate is required.");
+            if (string.IsNullOrWhiteSpace(request.Status))
+                throw new UserFriendlyException(400, "Attendance Status is required.");
+
+            if (string.IsNullOrWhiteSpace(request.PunchTypeCode))
+                throw new UserFriendlyException(400, "PunchTypeCode is required.");
+          
+            // Fetch all attendance records for employee for that date
+            var existingAttendance = await _attendanceRepository.GetAttendancesByEmployeeIdAndDateAsync(
+       request.EmployeeId,
+       request.AttendanceDate.Date,
+       companyId
+   );
+
+            // Only check if the punch type being submitted already exists
+            bool punchAlreadyMarked = existingAttendance.Any(a =>
+                string.Equals(a.PunchType, request.PunchTypeCode, StringComparison.OrdinalIgnoreCase)
+            );
+
+            if (punchAlreadyMarked)
+            {
+                throw new UserFriendlyException(
+                    409,
+                    $"Attendance already exists for '{request.PunchTypeCode}' today."
+                );
+            }
+
+
+            try
+            {
 
                 // Can employee punch?
                 bool canMark = await CanEmployeeMarkAttendanceAsync(
@@ -109,6 +182,10 @@ namespace HIT.BLL.Services.Attendance
 
                 if (request.OutTime.HasValue)
                     model.OutTime = request.AttendanceDate.Date + request.OutTime.Value.TimeOfDay;
+
+                // Validate logical timestamps
+                if (model.InTime.HasValue && model.OutTime.HasValue && model.OutTime < model.InTime)
+                    throw new UserFriendlyException(400, "OutTime cannot be earlier than InTime.");
 
                 // Calculate working hours
                 if (model.InTime.HasValue && model.OutTime.HasValue)
@@ -172,15 +249,64 @@ namespace HIT.BLL.Services.Attendance
             }
             catch (UserFriendlyException)
             {
+                // Re-throw with the exact message set above
                 throw;
             }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Unexpected error creating attendance for EmployeeId={Id}", request.EmployeeId);
-                throw new UserFriendlyException(500, "Something went wrong while marking attendance. Please try again.");
+                throw new UserFriendlyException(500, $"Unexpected error: {ex.Message}");
             }
         }
+        public async Task<MonthlyAttendanceSummaryResponse> SaveMonthlySummaryAsync(MonthlyAttendanceSummaryRequest request)
+        {
+            if (request == null)
+                throw new UserFriendlyException(400, "Request cannot be null.");
 
+            int companyId = GetCurrentCompanyId();
+            int userId = GetCurrentUserId();
+
+            // Use one consistent timestamp
+            var now = DateTime.Now;
+
+            // Map Request DTO → DAL Model
+            var model = new MonthlyAttendanceSummary
+            {
+                EmployeeId = request.EmployeeId,
+                TotalMonthDays = request.TotalMonthDays,
+                PresentDays = request.PresentDays,
+                LeaveDays = request.LeaveDays,
+                AbsentDays = request.AbsentDays,
+                Month=request.Month,
+                Year=request.Year,
+                OTHours = request.OTHours,
+                CompanyId = companyId,
+                CreatedAt = now,
+                CreatedBy = userId,
+                UpdatedAt = null,
+                UpdatedBy = null
+            };
+
+            // Save to DB
+            var summaryId = await _attendanceRepository.SaveMonthlyAttendanceSummaryAsync(model, companyId);
+
+            // Prepare Response
+            return new MonthlyAttendanceSummaryResponse
+            {
+                SummaryId = summaryId,
+                EmployeeId = model.EmployeeId,
+                TotalMonthDays = model.TotalMonthDays,
+                PresentDays = model.PresentDays,
+                Month = model.Month,
+                Year = model.Year,
+                LeaveDays = model.LeaveDays,
+                AbsentDays = model.AbsentDays,
+                OTHours = model.OTHours,
+                CreatedAt = model.CreatedAt,
+                CreatedBy = userId,
+                CompanyId = companyId
+            };
+        }
 
         public async Task<bool> UpdateAttendanceAsync(UpdateAttendanceRequest request, double? latitude, double? longitude)
         {
@@ -468,6 +594,178 @@ namespace HIT.BLL.Services.Attendance
                 }).ToList();
 
             return ExcelHelper.ExportToExcel(grouped, "Attendance");
+        }
+        public async Task<MonthlySummaryImportResult> ImportMonthlySummaryFromExcelAsync(Stream fileStream)
+        {
+            int companyId = GetCurrentCompanyId();
+            int userId = GetCurrentUserId();
+            int processedCount = 0;
+
+            var errors = new List<MonthlySummaryImportError>();
+
+            try
+            {
+                var importList = ExcelHelper.ImportFromExcel<MonthlyAttendanceSummaryExcelDto>(fileStream);
+
+                if (importList == null || !importList.Any())
+                    throw new UserFriendlyException(400, "Excel file is empty or invalid.");
+
+                // 🔹 Load employees once and index by EmployeeCode
+                var employees = (await _employeeService.GetAllAsync())
+                    .ToDictionary(e => e.EmployeeCode, StringComparer.OrdinalIgnoreCase);
+
+                // 🔹 Load existing summaries ONCE and index by composite key
+                var existingSummaries = (await _attendanceRepository
+                    .GetAllMonthlyAttendanceSummariesAsync(companyId))
+                    .ToDictionary(
+                        s => (s.EmployeeId, s.Month, s.Year),
+                        s => s
+                    );
+
+                foreach (var item in importList)
+                {
+                    try
+                    {
+                        if (!employees.TryGetValue(item.EmployeeCode, out var employee))
+                        {
+                            errors.Add(new MonthlySummaryImportError
+                            {
+                                EmployeeCode = item.EmployeeCode,
+                                Message = "Employee not found."
+                            });
+                            continue;
+                        }
+
+                        var key = (employee.Id, item.Month, item.Year);
+
+                        // 🔁 UPDATE FLOW
+                        if (existingSummaries.TryGetValue(key, out var existing))
+                        {
+                            bool hasChanges =
+                                existing.TotalMonthDays != item.TotalMonthDays ||
+                                existing.PresentDays != item.PresentDays ||
+                                existing.LeaveDays != item.LeaveDays ||
+                                existing.AbsentDays != item.AbsentDays ||
+                                existing.OTHours != item.OTHours;
+
+                            if (hasChanges)
+                            {
+                                existing.TotalMonthDays = item.TotalMonthDays;
+                                existing.PresentDays = item.PresentDays;
+                                existing.LeaveDays = item.LeaveDays;
+                                existing.AbsentDays = item.AbsentDays;
+                                existing.OTHours = item.OTHours;
+                                existing.UpdatedAt = DateTime.Now;
+                                existing.UpdatedBy = userId;
+
+                                await _attendanceRepository
+                                    .UpdateMonthlyAttendanceSummaryAsync(existing);
+
+                                processedCount++;
+                            }
+
+                            continue;
+                        }
+
+                        // ➕ INSERT FLOW
+                        var model = new MonthlyAttendanceSummary
+                        {
+                            EmployeeId = employee.Id,
+                            TotalMonthDays = item.TotalMonthDays,
+                            PresentDays = item.PresentDays,
+                            LeaveDays = item.LeaveDays,
+                            AbsentDays = item.AbsentDays,
+                            OTHours = item.OTHours,
+                            Month = item.Month,
+                            Year = item.Year,
+                            CompanyId = companyId,
+                            CreatedBy = userId,
+                            CreatedAt = DateTime.Now
+                        };
+
+                        await _attendanceRepository
+                            .SaveMonthlyAttendanceSummaryAsync(model, companyId);
+
+                        // 🔥 CRITICAL FIX — keep in-memory cache in sync
+                        existingSummaries.Add(key, model);
+
+                        processedCount++;
+                    }
+                    catch (Exception ex)
+                    {
+                        errors.Add(new MonthlySummaryImportError
+                        {
+                            EmployeeCode = item.EmployeeCode,
+                            Message = $"Failed to process row: {ex.Message}"
+                        });
+                    }
+                }
+
+                return new MonthlySummaryImportResult
+                {
+                    ProcessedCount = processedCount,
+                    Errors = errors
+                };
+            }
+            catch (UserFriendlyException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                throw new UserFriendlyException(
+                    500,
+                    $"Failed to import monthly summary. Error: {ex.Message}"
+                );
+            }
+        }
+
+        public class MonthlySummaryImportResult
+        {
+            public int ProcessedCount { get; set; }
+            public List<MonthlySummaryImportError> Errors { get; set; } = new List<MonthlySummaryImportError>();
+        }
+
+        public class MonthlySummaryImportError
+        {
+            public string EmployeeCode { get; set; }
+            public string Message { get; set; }
+        }
+
+        public async Task<byte[]> ExportMonthlySummaryToExcelAsync()
+        {
+            try
+            {
+                int companyId = GetCurrentCompanyId();
+
+                var summaries = await _attendanceRepository.GetAllMonthlyAttendanceSummariesAsync(companyId);
+                var employees = await _employeeService.GetAllAsync();
+
+                var exportList = summaries.Select(s =>
+                {
+                    var emp = employees.FirstOrDefault(e => e.Id == s.EmployeeId);
+
+                    return new MonthlyAttendanceSummaryExcelDto
+                    {
+                        EmployeeCode = emp?.EmployeeCode ?? "N/A",
+                        EmployeeName = emp?.FullName ?? "N/A",
+                        Month=s.Month,
+                        Year=s.Year,
+                        TotalMonthDays = s.TotalMonthDays,
+                        PresentDays = s.PresentDays,
+                        LeaveDays = s.LeaveDays,
+                        AbsentDays = s.AbsentDays,
+                        OTHours = s.OTHours
+                    };
+                }).ToList();
+
+                return ExcelHelper.ExportToExcel(exportList, "MonthlySummary");
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[ExportMonthlySummaryToExcelAsync] ERROR: {ex.Message}");
+                throw new UserFriendlyException(500, "Failed to export monthly attendance summary.");
+            }
         }
 
 

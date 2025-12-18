@@ -10,7 +10,7 @@ namespace HIT.DAL.Interfaces.ApplyLeave
     public interface IEmployeeLeaveRepository
     {
         Task<int> CreateEmployeeApplyLeaveAsync(EmployeeLeaveMaster model);
-        Task<IEnumerable<EmployeeLeaveMaster>> GetAllEmployeeApplyLeaveAsync();
+        Task<IEnumerable<EmployeeLeaveMaster>> GetAllEmployeeApplyLeaveAsync(int companyId);
         Task<IEnumerable<EmployeeLeaveMaster>> GetAllEmployeeApplyLeaveBYIdAsync(int applyLeaveId , int companyId );
 
         Task AddApproverMappingAsync(int applyLeaveId, int approverId);

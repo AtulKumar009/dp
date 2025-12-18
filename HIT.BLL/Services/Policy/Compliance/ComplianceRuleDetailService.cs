@@ -1,12 +1,16 @@
 ﻿using Dapper;
 using HIT.BLL.Interfaces.Policy.Compliance;
 using HIT.Common.DTOs.Policy.Compliance;
+using HIT.Common.Interfaces;
 using HIT.DAL.db;
 using HIT.DAL.Interfaces;
 using HIT.DAL.Interfaces.Policy.Compliance;
 using HIT.DAL.Models.Policy.Compliance;
+using HIT.DAL.Models.Policy.Compliance.HIT.DAL.Models.Policy.Compliance;
+using Microsoft.AspNetCore.Http;
 using System.Collections.Generic;
 using System.Data;
+using System.Security.Claims;
 using System.Threading.Tasks;
 
 namespace HIT.BLL.Services
@@ -14,71 +18,52 @@ namespace HIT.BLL.Services
     public class ComplianceRuleDetailService : IComplianceRuleDetailService
     {
         private readonly IComplianceRuleDetailRepository _repository;
+        private readonly IHttpContextAccessor _httpContextAccessor;
+        private readonly ITokenHelper _tokenHelper;
 
-        public ComplianceRuleDetailService(IComplianceRuleDetailRepository repository)
+        public ComplianceRuleDetailService(IComplianceRuleDetailRepository repository,
+             IHttpContextAccessor httpContextAccessor,
+            ITokenHelper tokenHelper
+
+
+            )
         {
             _repository = repository;
+            _httpContextAccessor = httpContextAccessor;
+            _tokenHelper = tokenHelper;
+        }
+        private int GetCurrentCompanyId()
+        {
+            var companyId = _tokenHelper.GetCompanyIdFromHttpContext(
+                _httpContextAccessor.HttpContext);
+
+            if (!companyId.HasValue)
+                throw new UnauthorizedAccessException("Company context missing");
+
+            return companyId.Value;
+        }
+
+        private int GetCurrentUserId()
+        {
+            var userIdClaim = _httpContextAccessor.HttpContext?.User?
+                .Claims.FirstOrDefault(c => c.Type == ClaimTypes.NameIdentifier)?.Value;
+
+            if (string.IsNullOrEmpty(userIdClaim) || !int.TryParse(userIdClaim, out int userId))
+                throw new UnauthorizedAccessException("User ID not found in token or invalid.");
+
+            return userId;
         }
 
         public async Task<ComplianceRuleDetailResponseDto> CreateComplianceRuleAsync(ComplianceRuleDetailRequestDto model)
         {
             try
             {
-                using var connection = DbContextHelper.GetConnection();
-                var parameters = new DynamicParameters();
+                int companyId = GetCurrentCompanyId();
+                int userId = GetCurrentUserId();
 
-                parameters.Add("@ComplianceId", model.ComplianceId);
-                parameters.Add("@RuleName", model.RuleName);
-                parameters.Add("@RuleCode", model.RuleCode);
-                parameters.Add("@RuleType", model.RuleType);
-                parameters.Add("@Description", model.Description);
-                parameters.Add("@Operator", model.Operator);
-                parameters.Add("@Value", model.Value);
-                parameters.Add("@Message", model.Message);
-                parameters.Add("@IsEnabled", model.IsEnabled);
-                parameters.Add("@MaxHoursPerDay", model.MaxHoursPerDay);
-                parameters.Add("@MaxHoursPerWeek", model.MaxHoursPerWeek);
-                parameters.Add("@MaxHoursPerMonth", model.MaxHoursPerMonth);
-                parameters.Add("@ShiftHourCap", model.ShiftHourCap);
-                parameters.Add("@BreakHourCap", model.BreakHourCap);
-                parameters.Add("@WeeklyOffCap", model.WeeklyOffCap);
-                parameters.Add("@MaxOvertimeHours", model.MaxOvertimeHours);
-                parameters.Add("@AllowMultipleShifts", model.AllowMultipleShifts);
-                parameters.Add("@IsOTAllowedOnHoliday", model.IsOTAllowedOnHoliday);
-                parameters.Add("@OTMultiplier", model.OTMultiplier);
-                parameters.Add("@RuleApplicableFor", model.RuleApplicableFor);
-                parameters.Add("@ApplicableStates", model.ApplicableStates);
-                parameters.Add("@EffectiveFrom", model.EffectiveFrom);
-                parameters.Add("@EffectiveTo", model.EffectiveTo);
-                parameters.Add("@GracePeriodInMinutes", model.GracePeriodInMinutes);
-                parameters.Add("@ToleranceLimit", model.ToleranceLimit);
-                parameters.Add("@ParentRuleId", model.ParentRuleId);
-                parameters.Add("@RuleGroupCode", model.RuleGroupCode);
-                parameters.Add("@ActionType", model.ActionType);
-                parameters.Add("@AutoTriggerWorkflow", model.AutoTriggerWorkflow);
-                parameters.Add("@RequiresAudit", model.RequiresAudit);
-                parameters.Add("@ExceptionHandlingMode", model.ExceptionHandlingMode);
-                parameters.Add("@NotificationTemplateId", model.NotificationTemplateId);
-                parameters.Add("@PenaltyType", model.PenaltyType);
-                parameters.Add("@AdditionalMetadataJson", model.AdditionalMetadataJson);
-                parameters.Add("@ExecutionOrder", model.ExecutionOrder);
-                parameters.Add("@ValidationType", model.ValidationType);
-                parameters.Add("@AppliesToEntity", model.AppliesToEntity);
-                parameters.Add("@IsUserEditable", model.IsUserEditable);
-                parameters.Add("@ScopeLevel", model.ScopeLevel);
-                parameters.Add("@Tags", model.Tags);
-                parameters.Add("@PolicyId", model.PolicyId);
-                parameters.Add("@CreatedBy", model.CreatedBy);
-
-                parameters.Add("@NewComplianceRuleDetailId", dbType: DbType.Int32, direction: ParameterDirection.Output);
-
-                await connection.ExecuteAsync("USP_InsertComplianceRuleDetail", parameters, commandType: CommandType.StoredProcedure);
-
-                var newId = parameters.Get<int>("@NewComplianceRuleDetailId");
-
-                return new ComplianceRuleDetailResponseDto
+                // Map DTO to DB model (or repository model)
+                var dbModel = new ComplianceRuleDetail
                 {
-                    ComplianceRuleDetailId = newId,
                     ComplianceId = model.ComplianceId,
                     RuleName = model.RuleName,
                     RuleCode = model.RuleCode,
@@ -120,134 +105,205 @@ namespace HIT.BLL.Services
                     ScopeLevel = model.ScopeLevel,
                     Tags = model.Tags,
                     PolicyId = model.PolicyId,
-                    CreatedBy = model.CreatedBy,
-                    CreatedDate = DateTime.UtcNow,
-                    Status = model.Status,
+                    CreatedBy = userId,
+                    CompanyId = companyId
+                };
 
+                // Call repository to create record
+                int newId = await _repository.CreateComplianceAsync(dbModel);
+
+                // Map back to response DTO
+                return new ComplianceRuleDetailResponseDto
+                {
+                    ComplianceRuleDetailId = newId,
+                    ComplianceId = dbModel.ComplianceId,
+                    RuleName = dbModel.RuleName,
+                    RuleCode = dbModel.RuleCode,
+                    RuleType = dbModel.RuleType,
+                    Description = dbModel.Description,
+                    Operator = dbModel.Operator,
+                    Value = dbModel.Value,
+                    Message = dbModel.Message,
+                    IsEnabled = dbModel.IsEnabled,
+                    MaxHoursPerDay = dbModel.MaxHoursPerDay,
+                    MaxHoursPerWeek = dbModel.MaxHoursPerWeek,
+                    MaxHoursPerMonth = dbModel.MaxHoursPerMonth,
+                    ShiftHourCap = dbModel.ShiftHourCap,
+                    BreakHourCap = dbModel.BreakHourCap,
+                    WeeklyOffCap = dbModel.WeeklyOffCap,
+                    MaxOvertimeHours = dbModel.MaxOvertimeHours,
+                    AllowMultipleShifts = dbModel.AllowMultipleShifts,
+                    IsOTAllowedOnHoliday = dbModel.IsOTAllowedOnHoliday,
+                    OTMultiplier = dbModel.OTMultiplier,
+                    RuleApplicableFor = dbModel.RuleApplicableFor,
+                    ApplicableStates = dbModel.ApplicableStates,
+                    EffectiveFrom = dbModel.EffectiveFrom,
+                    EffectiveTo = dbModel.EffectiveTo,
+                    GracePeriodInMinutes = dbModel.GracePeriodInMinutes,
+                    ToleranceLimit = dbModel.ToleranceLimit,
+                    ParentRuleId = dbModel.ParentRuleId,
+                    RuleGroupCode = dbModel.RuleGroupCode,
+                    ActionType = dbModel.ActionType,
+                    AutoTriggerWorkflow = dbModel.AutoTriggerWorkflow,
+                    RequiresAudit = dbModel.RequiresAudit,
+                    ExceptionHandlingMode = dbModel.ExceptionHandlingMode,
+                    NotificationTemplateId = dbModel.NotificationTemplateId,
+                    PenaltyType = dbModel.PenaltyType,
+                    AdditionalMetadataJson = dbModel.AdditionalMetadataJson,
+                    ExecutionOrder = dbModel.ExecutionOrder,
+                    ValidationType = dbModel.ValidationType,
+                    AppliesToEntity = dbModel.AppliesToEntity,
+                    IsUserEditable = dbModel.IsUserEditable,
+                    ScopeLevel = dbModel.ScopeLevel,
+                    Tags = dbModel.Tags,
+                    PolicyId = dbModel.PolicyId,
+                    CreatedBy = userId,
+                    CreatedDate = DateTime.UtcNow,
+                    CompanyId = companyId,
+                    Status = model.Status
                 };
             }
             catch (Exception ex)
             {
-                throw new Exception("[DAL] Failed to create compliance rule detail: " + ex.Message, ex);
+                throw new Exception("[BLL] Failed to create compliance rule detail: " + ex.Message, ex);
             }
         }
-
         public async Task<ComplianceRuleDetailResponseDto> UpdateComplianceRuleAsync(int id, ComplianceRuleDetailRequestDto dto)
         {
             if (dto == null)
                 throw new ArgumentNullException(nameof(dto), "DTO cannot be null");
 
-            var model = new ComplianceRuleDetail
+            try
             {
-                ComplianceRuleDetailId = id, // Important for update
-                ComplianceId = dto.ComplianceId,
-                RuleName = dto.RuleName,
-                RuleCode = dto.RuleCode,
-                RuleType = dto.RuleType,
-                Description = dto.Description,
-                Operator = dto.Operator,
-                Value = dto.Value,
-                Message = dto.Message,
-                IsEnabled = dto.IsEnabled,
-                MaxHoursPerDay = dto.MaxHoursPerDay,
-                MaxHoursPerWeek = dto.MaxHoursPerWeek,
-                MaxHoursPerMonth = dto.MaxHoursPerMonth,
-                ShiftHourCap = dto.ShiftHourCap,
-                BreakHourCap = dto.BreakHourCap,
-                WeeklyOffCap = dto.WeeklyOffCap,
-                MaxOvertimeHours = dto.MaxOvertimeHours,
-                AllowMultipleShifts = dto.AllowMultipleShifts,
-                IsOTAllowedOnHoliday = dto.IsOTAllowedOnHoliday,
-                OTMultiplier = dto.OTMultiplier,
-                RuleApplicableFor = dto.RuleApplicableFor,
-                ApplicableStates = dto.ApplicableStates,
-                EffectiveFrom = dto.EffectiveFrom,
-                EffectiveTo = dto.EffectiveTo,
-                GracePeriodInMinutes = dto.GracePeriodInMinutes,
-                ToleranceLimit = dto.ToleranceLimit,
-                ParentRuleId = dto.ParentRuleId,
-                RuleGroupCode = dto.RuleGroupCode,
-                ActionType = dto.ActionType,
-                AutoTriggerWorkflow = dto.AutoTriggerWorkflow,
-                RequiresAudit = dto.RequiresAudit,
-                ExceptionHandlingMode = dto.ExceptionHandlingMode,
-                NotificationTemplateId = dto.NotificationTemplateId,
-                PenaltyType = dto.PenaltyType,
-                AdditionalMetadataJson = dto.AdditionalMetadataJson,
-                ExecutionOrder = dto.ExecutionOrder,
-                ValidationType = dto.ValidationType,
-                AppliesToEntity = dto.AppliesToEntity,
-                IsUserEditable = dto.IsUserEditable,
-                ScopeLevel = dto.ScopeLevel,
-                Tags = dto.Tags,
-                PolicyId = dto.PolicyId,
-                Status = dto.Status,
-                UpdatedBy = dto.UpdatedBy // 👈 Add this if it's part of your request DTO
-            };
+                int companyId = GetCurrentCompanyId();
+                int userId = GetCurrentUserId();
 
-            var updatedEntity = await _repository.UpdateComplianceAsync(model);
+                // Map DTO to DB model
+                var model = new ComplianceRuleDetail
+                {
+                    ComplianceRuleDetailId = id, // Important for update
+                    ComplianceId = dto.ComplianceId,
+                    RuleName = dto.RuleName,
+                    RuleCode = dto.RuleCode,
+                    RuleType = dto.RuleType,
+                    Description = dto.Description,
+                    Operator = dto.Operator,
+                    Value = dto.Value,
+                    Message = dto.Message,
+                    IsEnabled = dto.IsEnabled,
+                    MaxHoursPerDay = dto.MaxHoursPerDay,
+                    MaxHoursPerWeek = dto.MaxHoursPerWeek,
+                    MaxHoursPerMonth = dto.MaxHoursPerMonth,
+                    ShiftHourCap = dto.ShiftHourCap,
+                    BreakHourCap = dto.BreakHourCap,
+                    WeeklyOffCap = dto.WeeklyOffCap,
+                    MaxOvertimeHours = dto.MaxOvertimeHours,
+                    AllowMultipleShifts = dto.AllowMultipleShifts,
+                    IsOTAllowedOnHoliday = dto.IsOTAllowedOnHoliday,
+                    OTMultiplier = dto.OTMultiplier,
+                    RuleApplicableFor = dto.RuleApplicableFor,
+                    ApplicableStates = dto.ApplicableStates,
+                    EffectiveFrom = dto.EffectiveFrom,
+                    EffectiveTo = dto.EffectiveTo,
+                    GracePeriodInMinutes = dto.GracePeriodInMinutes,
+                    ToleranceLimit = dto.ToleranceLimit,
+                    ParentRuleId = dto.ParentRuleId,
+                    RuleGroupCode = dto.RuleGroupCode,
+                    ActionType = dto.ActionType,
+                    AutoTriggerWorkflow = dto.AutoTriggerWorkflow,
+                    RequiresAudit = dto.RequiresAudit,
+                    ExceptionHandlingMode = dto.ExceptionHandlingMode,
+                    NotificationTemplateId = dto.NotificationTemplateId,
+                    PenaltyType = dto.PenaltyType,
+                    AdditionalMetadataJson = dto.AdditionalMetadataJson,
+                    ExecutionOrder = dto.ExecutionOrder,
+                    ValidationType = dto.ValidationType,
+                    AppliesToEntity = dto.AppliesToEntity,
+                    IsUserEditable = dto.IsUserEditable,
+                    ScopeLevel = dto.ScopeLevel,
+                    Tags = dto.Tags,
+                    PolicyId = dto.PolicyId,
+                    Status = dto.Status,
+                    UpdatedBy = userId, // Current user updating
+                    CompanyId = companyId
+                };
 
-            if (updatedEntity == null)
-                throw new InvalidOperationException("Update failed or entity not found.");
+                // Call repository to update
+                var updatedEntity = await _repository.UpdateComplianceAsync(model);
 
-            return new ComplianceRuleDetailResponseDto
+                if (updatedEntity == null)
+                    throw new InvalidOperationException("Update failed or entity not found.");
+
+                // Map updated entity to response DTO
+                return new ComplianceRuleDetailResponseDto
+                {
+                    ComplianceRuleDetailId = updatedEntity.ComplianceRuleDetailId,
+                    ComplianceId = updatedEntity.ComplianceId,
+                    RuleName = updatedEntity.RuleName,
+                    RuleCode = updatedEntity.RuleCode,
+                    RuleType = updatedEntity.RuleType,
+                    Description = updatedEntity.Description,
+                    Operator = updatedEntity.Operator,
+                    Value = updatedEntity.Value,
+                    Message = updatedEntity.Message,
+                    IsEnabled = updatedEntity.IsEnabled,
+                    MaxHoursPerDay = updatedEntity.MaxHoursPerDay,
+                    MaxHoursPerWeek = updatedEntity.MaxHoursPerWeek,
+                    MaxHoursPerMonth = updatedEntity.MaxHoursPerMonth,
+                    ShiftHourCap = updatedEntity.ShiftHourCap,
+                    BreakHourCap = updatedEntity.BreakHourCap,
+                    WeeklyOffCap = updatedEntity.WeeklyOffCap,
+                    MaxOvertimeHours = updatedEntity.MaxOvertimeHours,
+                    AllowMultipleShifts = updatedEntity.AllowMultipleShifts,
+                    IsOTAllowedOnHoliday = updatedEntity.IsOTAllowedOnHoliday,
+                    OTMultiplier = updatedEntity.OTMultiplier,
+                    RuleApplicableFor = updatedEntity.RuleApplicableFor,
+                    ApplicableStates = updatedEntity.ApplicableStates,
+                    EffectiveFrom = updatedEntity.EffectiveFrom,
+                    EffectiveTo = updatedEntity.EffectiveTo,
+                    GracePeriodInMinutes = updatedEntity.GracePeriodInMinutes,
+                    ToleranceLimit = updatedEntity.ToleranceLimit,
+                    ParentRuleId = updatedEntity.ParentRuleId,
+                    RuleGroupCode = updatedEntity.RuleGroupCode,
+                    ActionType = updatedEntity.ActionType,
+                    AutoTriggerWorkflow = updatedEntity.AutoTriggerWorkflow,
+                    RequiresAudit = updatedEntity.RequiresAudit,
+                    ExceptionHandlingMode = updatedEntity.ExceptionHandlingMode,
+                    NotificationTemplateId = updatedEntity.NotificationTemplateId,
+                    PenaltyType = updatedEntity.PenaltyType,
+                    AdditionalMetadataJson = updatedEntity.AdditionalMetadataJson,
+                    ExecutionOrder = updatedEntity.ExecutionOrder,
+                    ValidationType = updatedEntity.ValidationType,
+                    AppliesToEntity = updatedEntity.AppliesToEntity,
+                    IsUserEditable = updatedEntity.IsUserEditable,
+                    ScopeLevel = updatedEntity.ScopeLevel,
+                    Tags = updatedEntity.Tags,
+                    PolicyId = updatedEntity.PolicyId,
+                    CreatedBy = updatedEntity.CreatedBy,
+                    CreatedDate = updatedEntity.CreatedDate,
+                    UpdatedBy = updatedEntity.UpdatedBy,
+                    UpdatedDate = DateTime.UtcNow,
+                    CompanyId = updatedEntity.CompanyId,
+                    Status = updatedEntity.Status
+                };
+            }
+            catch (Exception ex)
             {
-                ComplianceRuleDetailId = updatedEntity.ComplianceRuleDetailId,
-                ComplianceId = updatedEntity.ComplianceId,
-                RuleName = updatedEntity.RuleName,
-                RuleCode = updatedEntity.RuleCode,
-                RuleType = updatedEntity.RuleType,
-                Description = updatedEntity.Description,
-                Operator = updatedEntity.Operator,
-                Value = updatedEntity.Value,
-                Message = updatedEntity.Message,
-                IsEnabled = updatedEntity.IsEnabled,
-                MaxHoursPerDay = updatedEntity.MaxHoursPerDay,
-                MaxHoursPerWeek = updatedEntity.MaxHoursPerWeek,
-                MaxHoursPerMonth = updatedEntity.MaxHoursPerMonth,
-                ShiftHourCap = updatedEntity.ShiftHourCap,
-                BreakHourCap = updatedEntity.BreakHourCap,
-                WeeklyOffCap = updatedEntity.WeeklyOffCap,
-                MaxOvertimeHours = updatedEntity.MaxOvertimeHours,
-                AllowMultipleShifts = updatedEntity.AllowMultipleShifts,
-                IsOTAllowedOnHoliday = updatedEntity.IsOTAllowedOnHoliday,
-                OTMultiplier = updatedEntity.OTMultiplier,
-                RuleApplicableFor = updatedEntity.RuleApplicableFor,
-                ApplicableStates = updatedEntity.ApplicableStates,
-                EffectiveFrom = updatedEntity.EffectiveFrom,
-                EffectiveTo = updatedEntity.EffectiveTo,
-                GracePeriodInMinutes = updatedEntity.GracePeriodInMinutes,
-                ToleranceLimit = updatedEntity.ToleranceLimit,
-                ParentRuleId = updatedEntity.ParentRuleId,
-                RuleGroupCode = updatedEntity.RuleGroupCode,
-                ActionType = updatedEntity.ActionType,
-                AutoTriggerWorkflow = updatedEntity.AutoTriggerWorkflow,
-                RequiresAudit = updatedEntity.RequiresAudit,
-                ExceptionHandlingMode = updatedEntity.ExceptionHandlingMode,
-                NotificationTemplateId = updatedEntity.NotificationTemplateId,
-                PenaltyType = updatedEntity.PenaltyType,
-                AdditionalMetadataJson = updatedEntity.AdditionalMetadataJson,
-                ExecutionOrder = updatedEntity.ExecutionOrder,
-                ValidationType = updatedEntity.ValidationType,
-                AppliesToEntity = updatedEntity.AppliesToEntity,
-                IsUserEditable = updatedEntity.IsUserEditable,
-                ScopeLevel = updatedEntity.ScopeLevel,
-                Tags = updatedEntity.Tags,
-                PolicyId = updatedEntity.PolicyId,
-                CreatedBy = updatedEntity.CreatedBy, // Don't lose track of the original creator
-                CreatedDate = updatedEntity.CreatedDate,
-                Status = updatedEntity.Status
-            };
+                throw new Exception("[BLL] Failed to update compliance rule detail: " + ex.Message, ex);
+            }
         }
         public async Task<IEnumerable<ComplianceRuleDetailResponseDto>> GetAllComplianceRulesAsync()
         {
             try
             {
-                var rules = await _repository.GetAllComplianceRulesAsync();
+                int companyId = GetCurrentCompanyId();
+                int userId = GetCurrentUserId();
+                var rules = await _repository.GetAllComplianceRulesAsync(companyId);
 
                 if (rules == null || !rules.Any())
                     return Enumerable.Empty<ComplianceRuleDetailResponseDto>();
 
+                // Map entities to DTOs
                 return rules.Select(rule => new ComplianceRuleDetailResponseDto
                 {
                     ComplianceRuleDetailId = rule.ComplianceRuleDetailId,
@@ -296,6 +352,7 @@ namespace HIT.BLL.Services
                     UpdatedBy = rule.UpdatedBy,
                     CreatedDate = rule.CreatedDate,
                     UpdatedDate = rule.UpdatedDate,
+                    CompanyId = rule.CompanyId, // Ensure company context is included
                     Status = rule.Status
                 });
             }
@@ -309,7 +366,9 @@ namespace HIT.BLL.Services
         {
             try
             {
-                var rule = await _repository.GetComplianceRuleByIdAsync(id);
+                int companyId = GetCurrentCompanyId();
+                int userId = GetCurrentUserId();
+                var rule = await _repository.GetComplianceRuleByIdAsync(id, companyId);
 
                 if (rule == null)
                     return null;
@@ -373,7 +432,20 @@ namespace HIT.BLL.Services
 
         public async Task<bool> DeleteComplianceRuleDetailAsync(int complianceRuleDetailId)
         {
-            return await _repository.DeleteComplianceRuleDetailAsync(complianceRuleDetailId);
+            try
+            {
+                // Get the current company ID from the token/context
+                int companyId = GetCurrentCompanyId();
+
+                // Call the repository method with both parameters
+                var result = await _repository.DeleteComplianceRuleDetailAsync(complianceRuleDetailId, companyId);
+
+                return result;
+            }
+            catch (Exception ex)
+            {
+                throw new Exception($"[BLL] Failed to delete compliance rule detail with ID {complianceRuleDetailId}: {ex.Message}", ex);
+            }
         }
 
 

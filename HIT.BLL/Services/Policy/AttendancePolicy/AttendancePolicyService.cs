@@ -6,6 +6,7 @@ using HIT.DAL.Interfaces.Policy.AttendancePolicy;
 using HIT.DAL.Models.Policy.AttendancePolicyMaster;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
+using Newtonsoft.Json;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -224,14 +225,62 @@ namespace HIT.BLL.Services.Policy.AttendancePolicy
         #region 🏗️ Create Attendance Policy
         public async Task<AttendancePolicyResponse> CreateAttendencePolicyAsync(AttendancePolicyRequest dto)
         {
+            if (dto == null)
+                throw new ArgumentNullException(nameof(dto), "Attendance policy request cannot be null.");
+
+            int companyId = GetCurrentCompanyId();
+            int userId = GetCurrentUserId();
+
             try
             {
-                int companyId = GetCurrentCompanyId();
-                int userId = GetCurrentUserId();
+                // -------------------
+                // Validation
+                // -------------------
+                var validationErrors = new List<string>();
 
-                if (dto == null)
-                    throw new ArgumentNullException(nameof(dto));
+                if (string.IsNullOrWhiteSpace(dto.PolicyName))
+                    validationErrors.Add("PolicyName is required.");
 
+                if (dto.EffectiveFrom == default)
+                    validationErrors.Add("EffectiveFrom date is required.");
+
+                if (dto.EffectiveTo == default)
+                    validationErrors.Add("EffectiveTo date is required.");
+
+                if (dto.EffectiveTo != default && dto.EffectiveFrom != default && dto.EffectiveFrom > dto.EffectiveTo)
+                    validationErrors.Add("EffectiveFrom date cannot be after EffectiveTo date.");
+
+                if (dto.FullDayHours <= 0)
+                    validationErrors.Add("FullDayHours must be greater than 0.");
+
+                if (dto.HalfDayHours <= 0)
+                    validationErrors.Add("HalfDayHours must be greater than 0.");
+
+                if (validationErrors.Any())
+                    throw new ArgumentException("Validation failed: " + string.Join(" | ", validationErrors));
+
+                var existingPolicies = await _repository.GetAllAttendancePoliciesAsync(companyId);
+
+                bool conflict = existingPolicies.Any(p =>
+                    (dto.EffectiveFrom <= p.EffectiveTo && dto.EffectiveTo >= p.EffectiveFrom)
+                    && p.PolicyName.Equals(dto.PolicyName, StringComparison.OrdinalIgnoreCase)
+                );
+
+                if (conflict)
+                {
+                    _logger.LogWarning(
+                        "Policy already exists: {PolicyName} for CompanyId={CompanyId}, Date Range: {From}-{To}",
+                        dto.PolicyName, companyId, dto.EffectiveFrom.ToShortDateString(), dto.EffectiveTo.ToShortDateString()
+                    );
+
+                    throw new UserFriendlyException(
+                        $"An attendance policy named '{dto.PolicyName}' already exists for the selected date range ({dto.EffectiveFrom:yyyy-MM-dd} to {dto.EffectiveTo:yyyy-MM-dd})."
+                    );
+                }
+
+                // -------------------
+                // Map to model
+                // -------------------
                 var model = new AttendancePolicyMaster
                 {
                     PolicyName = dto.PolicyName,
@@ -241,10 +290,10 @@ namespace HIT.BLL.Services.Policy.AttendancePolicy
                     CompanyId = companyId,
                     CreatedOn = DateTime.Now,
                     EffectiveFrom = dto.EffectiveFrom,
+                    EffectiveTo = dto.EffectiveTo,
                     FullDayHours = dto.FullDayHours,
                     HalfDayHours = dto.HalfDayHours,
 
-                    EffectiveTo = dto.EffectiveTo,
                     AttendanceInputConfig = dto.AttendanceInputConfig ?? new AttendanceInputConfig(),
                     EscalationConfig = dto.EscalationConfig ?? new EscalationConfig(),
                     SalaryIntegration = dto.SalaryIntegration ?? new SalaryIntegrationConfig(),
@@ -264,10 +313,11 @@ namespace HIT.BLL.Services.Policy.AttendancePolicy
                     ComplianceRuleIds = dto.ComplianceRuleIds ?? new(),
                     WeekendPolicyIds = dto.WeekendPolicyIds ?? new(),
                     WeekendPolicyMappingIds = dto.WeekendPolicyMappingIds ?? new(),
-                    AdditionalMetadataJson = dto.AdditionalMetadataJson ?? "{}"
+                    AdditionalMetadataJson = JsonConvert.SerializeObject(dto.ExtendedRules ?? new AttendancePolicyExtendedRules())
                 };
 
                 var newId = await _repository.CreateAttendancePolicyAsync(model);
+
                 _logger.LogInformation("✅ Created new Attendance Policy with ID={Id} for CompanyId={CompanyId}", newId, companyId);
 
                 return new AttendancePolicyResponse
@@ -280,6 +330,7 @@ namespace HIT.BLL.Services.Policy.AttendancePolicy
                     EffectiveTo = model.EffectiveTo,
                     FullDayHours = model.FullDayHours,
                     HalfDayHours = model.HalfDayHours,
+
                     AttendanceInputConfig = model.AttendanceInputConfig,
                     EscalationConfig = model.EscalationConfig,
                     SalaryIntegration = model.SalaryIntegration,
@@ -288,26 +339,48 @@ namespace HIT.BLL.Services.Policy.AttendancePolicy
                     WorkTypeIds = model.WorkTypeIds,
                     DepartmentIds = model.DepartmentIds,
                     LocationIds = model.LocationIds,
+                    LatePolicyIds = model.LatePolicyIds,
                     OTPolicyIds = model.OTPolicyIds,
                     OTRateSlabIds = model.OTRateSlabIds,
-                    LatePolicyIds = model.LatePolicyIds,
                     BonusPolicyIds = model.BonusPolicyIds,
                     SpecialAllowancePolicyIds = model.SpecialAllowancePolicyIds,
                     HolidayListIds = model.HolidayListIds,
                     LeaveTypeIds = model.LeaveTypeIds,
                     ComplianceIds = model.ComplianceIds,
                     ComplianceRuleIds = model.ComplianceRuleIds,
+
+                    ExtendedRules = JsonConvert.DeserializeObject<AttendancePolicyExtendedRules>(
+          model.AdditionalMetadataJson ?? "{}"),
+
                     CreatedOn = model.CreatedOn,
-                    CompanyId = model.CompanyId,
-                    CreatedBy = model.CreatedBy
+                    CreatedBy = model.CreatedBy,
+                    CompanyId = model.CompanyId
                 };
+
+            }
+            catch (ArgumentNullException ex)
+            {
+                _logger.LogError(ex, "❌ Null request in CreateAttendancePolicyAsync: {Message}", ex.Message);
+                throw;
+            }
+            catch (ArgumentException ex)
+            {
+                _logger.LogError(ex, "❌ Validation failed in CreateAttendancePolicyAsync: {Message}", ex.Message);
+                throw;
+            }
+            catch (UserFriendlyException)
+            {
+                // DO NOT wrap this. Let controller handle it directly.
+                throw;
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "❌ Error while creating attendance policy.");
-                throw;
+                _logger.LogError(ex, "❌ Unexpected error while creating attendance policy.");
+                throw new InvalidOperationException("An unexpected error occurred while creating attendance policy.", ex);
             }
+
         }
+
         #endregion
 
         #region 📋 Get Attendance Policy Responses
@@ -317,7 +390,8 @@ namespace HIT.BLL.Services.Policy.AttendancePolicy
 
             try
             {
-                _logger.LogInformation("Fetching all attendance policies for CompanyId={CompanyId}", companyId);
+                _logger.LogInformation("📄 Fetching all attendance policies for CompanyId={CompanyId}", companyId);
+
                 var policies = await _repository.GetAllAttendancePoliciesAsync(companyId);
 
                 var response = policies.Select(p => new AttendancePolicyResponse
@@ -330,6 +404,7 @@ namespace HIT.BLL.Services.Policy.AttendancePolicy
                     FullDayHours = p.FullDayHours,
                     HalfDayHours = p.HalfDayHours,
                     IsActive = p.IsActive,
+
                     ShiftIds = p.ShiftIds ?? new List<int>(),
                     WorkTypeIds = p.WorkTypeIds ?? new List<int>(),
                     DepartmentIds = p.DepartmentIds ?? new List<int>(),
@@ -343,11 +418,14 @@ namespace HIT.BLL.Services.Policy.AttendancePolicy
                     LeaveTypeIds = p.LeaveTypeIds ?? new List<int>(),
                     ComplianceIds = p.ComplianceIds ?? new List<int>(),
                     ComplianceRuleIds = p.ComplianceRuleIds ?? new List<int>(),
+
                     AttendanceInputConfig = p.AttendanceInputConfig ?? new AttendanceInputConfig(),
                     EscalationConfig = p.EscalationConfig ?? new EscalationConfig(),
                     SalaryIntegration = p.SalaryIntegration ?? new SalaryIntegrationConfig(),
                     ExceptionHandling = p.ExceptionHandling ?? new ExceptionHandlingConfig(),
+
                     AdditionalMetadataJson = p.AdditionalMetadataJson ?? "{}",
+
                     CreatedBy = p.CreatedBy,
                     CreatedOn = p.CreatedOn,
                     UpdatedBy = p.UpdatedBy,
@@ -356,12 +434,23 @@ namespace HIT.BLL.Services.Policy.AttendancePolicy
                 }).ToList();
 
                 _logger.LogInformation("✅ Retrieved {Count} attendance policies for CompanyId={CompanyId}", response.Count, companyId);
+
                 return response;
+            }
+            catch (UserFriendlyException)
+            {
+                // 👌 Don't touch this. Let controller handle.
+                throw;
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "❌ Error while retrieving attendance policies for CompanyId={CompanyId}", companyId);
-                return new List<AttendancePolicyResponse>();
+                _logger.LogError(ex, "❌ Unexpected error while retrieving attendance policies for CompanyId={CompanyId}", companyId);
+
+                // 🔥 Pass exact error forward — don’t silently hide it
+                throw new InvalidOperationException(
+                    "Failed to fetch attendance policies. Internal error occurred.",
+                    ex
+                );
             }
         }
         #endregion

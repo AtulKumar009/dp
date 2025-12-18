@@ -1,4 +1,5 @@
-﻿using HIT.BLL.Interfaces;
+﻿using HIT.BLL.Exceptions;
+using HIT.BLL.Interfaces;
 using HIT.Common.DTOs.Employee;
 using HIT.Common.Enums;
 using Microsoft.AspNetCore.Authorization;
@@ -41,7 +42,8 @@ namespace HIT.API.Controllers
 
                 var id = await _employeeService.CreateAsync(request);
 
-                _logger.LogInformation("Employee created successfully by UserId {UserId}, EmployeeId {EmployeeId}", currentUserId, id);
+                _logger.LogInformation("Employee created successfully by UserId {UserId}, EmployeeId {EmployeeId}",
+                    currentUserId, id);
 
                 return Ok(new
                 {
@@ -50,9 +52,19 @@ namespace HIT.API.Controllers
                     data = new { id }
                 });
             }
+            catch (EmployeeAlreadyExistsException ex)
+            {
+                _logger.LogWarning(ex, "Duplicate employee attempted by UserId {UserId}", GetCurrentUserId());
+
+                return Conflict(new
+                {
+                    success = false,
+                    message = ex.Message   // <-- direct message from service
+                });
+            }
             catch (ArgumentNullException ex)
             {
-                _logger.LogWarning(ex, "Invalid request payload by UserId {UserId}", GetCurrentUserId());
+                _logger.LogWarning(ex, "Invalid employee payload by UserId {UserId}", GetCurrentUserId());
                 return BadRequest(new
                 {
                     success = false,
@@ -69,7 +81,6 @@ namespace HIT.API.Controllers
                 });
             }
         }
-
 
         [HttpPut("{id}")]
         public async Task<IActionResult> Update(int id, [FromBody] EmployeeRequest request)
@@ -432,6 +443,63 @@ namespace HIT.API.Controllers
                 return StatusCode(500, ex.Message);
             }
         }
+        [HttpPost("{employeeId}/profile-image")]
+        public async Task<IActionResult> UploadProfileImage(
+    int employeeId,
+    IFormFile file)
+        {
+            try
+            {
+                if (file == null || file.Length == 0)
+                {
+                    return BadRequest(new
+                    {
+                        message = "Please upload a valid image file."
+                    });
+                }
 
+                var imageUrl = await _employeeService.UpdateProfileImageAsync(
+                    employeeId,
+                    file.OpenReadStream(),
+                    file.FileName,
+                    file.ContentType);
+
+                return Ok(new
+                {
+                    message = "Profile image updated successfully.",
+                    profileImageUrl = imageUrl
+                });
+            }
+            catch (KeyNotFoundException ex)
+            {
+                _logger.LogWarning(ex,
+                    "Profile image upload failed. Employee not found. EmployeeId={EmployeeId}",
+                    employeeId);
+
+                return NotFound(new
+                {
+                    message = "Employee not found."
+                });
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                _logger.LogWarning(ex,
+                    "Unauthorized profile image update attempt. EmployeeId={EmployeeId}",
+                    employeeId);
+
+                return Forbid();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex,
+                    "Unexpected error while uploading profile image. EmployeeId={EmployeeId}",
+                    employeeId);
+
+                return StatusCode(StatusCodes.Status500InternalServerError, new
+                {
+                    message = "Unable to update profile image at the moment. Please try again later."
+                });
+            }
+        }
     }
 }

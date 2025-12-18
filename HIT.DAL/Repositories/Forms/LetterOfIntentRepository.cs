@@ -1,95 +1,111 @@
 ﻿using Dapper;
 using HIT.DAL.db;
 using HIT.DAL.Interfaces.Forms;
+using HIT.DAL.Models.Forms;
 using System;
 using System.Collections.Generic;
+using System.Data;
 using System.Linq;
 using System.Threading.Tasks;
 
 namespace HIT.DAL.Repositories.Forms
 {
-    public class LetterOfIntentRepository : BaseRepository, ILetterOfIntentRepository
+    public class LetterOfIntentRepository : ILetterOfIntentRepository
     {
-        public async Task<LetterOfIntent> GetLetterOfIntentById(int LOIId, int companyId)
+        private readonly IDbConnection _db;
+
+        public LetterOfIntentRepository(IDbConnection db)
         {
-            try
-            {
-                using var connection = DbContextHelper.GetConnection();
-                string sql = @"SELECT * FROM LetterOfIntent WHERE LOIId = @LOIId AND CompanyId = @CompanyId";
-                return await connection.QueryFirstOrDefaultAsync<LetterOfIntent>(
-                    sql, new { LOIId, CompanyId = companyId });
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine("[ERROR] LetterOfIntentRepository.GetLetterOfIntentById failed: " + ex.Message);
-                throw;
-            }
+            _db = db;
         }
 
-        public async Task<List<LetterOfIntent>> GetAllLetterOfIntent(int companyId)
+        public async Task<LetterOfIntent> AddAsync(
+    LetterOfIntent entity,
+    IDbTransaction? transaction = null)
         {
-            try
-            {
-                using var connection = DbContextHelper.GetConnection();
-                string sql = @"SELECT * FROM LetterOfIntent WHERE CompanyId = @CompanyId";
-                var result = await connection.QueryAsync<LetterOfIntent>(
-                    sql, new { CompanyId = companyId });
-                return result.ToList();
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine("[ERROR] LetterOfIntentRepository.GetAllLetterOfIntent failed: " + ex.Message);
-                throw;
-            }
+            var sql = @"
+    INSERT INTO LetterOfIntent
+    (
+        CandidateName, FatherName, Address, Email, Phone,
+        Position, Department, ProposedJoiningDate, Location,
+        ProposedSalary, Stipend, Duration,
+        CompanyId, PdfUrl,
+        IssueDate, IsAccepted, AcceptedDate,
+        CreatedBy, CreatedOn, UpdatedBy, UpdatedOn
+    )
+    OUTPUT INSERTED.LOIId
+    VALUES
+    (
+        @CandidateName, @FatherName, @Address, @Email, @Phone,
+        @Position, @Department, @ProposedJoiningDate, @Location,
+        @ProposedSalary, @Stipend, @Duration,
+        @CompanyId, @PdfUrl,
+        @IssueDate, @IsAccepted, @AcceptedDate,
+        @CreatedBy, @CreatedOn, @UpdatedBy, @UpdatedOn
+    );";
+
+            entity.LOIId = await _db.ExecuteScalarAsync<int>(
+                sql, entity, transaction);
+
+            return entity;
         }
 
-        public async Task<int> CreateLetterOfIntentAsync(LetterOfIntent letterOfIntent)
+        public async Task<LetterOfIntent?> GetByIdAsync(int id, int companyId)
         {
-            try
-            {
-                using var connection = DbContextHelper.GetConnection();
-                var parameters = new DynamicParameters();
-                parameters.Add("@CandidateName", letterOfIntent.CandidateName);
-                parameters.Add("@FatherName", letterOfIntent.FatherName);
-                parameters.Add("@Address", letterOfIntent.Address);
-                parameters.Add("@Email", letterOfIntent.Email);
-                parameters.Add("@Phone", letterOfIntent.Phone);
-                parameters.Add("@Position", letterOfIntent.Position);
-                parameters.Add("@Department", letterOfIntent.Department);
-                parameters.Add("@DateOfJoining", letterOfIntent.DateOfJoining);
-                parameters.Add("@Location", letterOfIntent.Location);
-                parameters.Add("@Stipend", letterOfIntent.Stipend);
-                parameters.Add("@Salary", letterOfIntent.Salary);
-                parameters.Add("@Duration", letterOfIntent.Duration);
-                parameters.Add("@IssueDate", letterOfIntent.IssueDate);
-                parameters.Add("@CompanyId", letterOfIntent.CompanyId);
-                parameters.Add("@CompanyName", letterOfIntent.CompanyName);
-                parameters.Add("@CompanyAddress", letterOfIntent.CompanyAddress);
-                parameters.Add("@TermsAndConditions", letterOfIntent.TermsAndConditions);
-                parameters.Add("@AuthorizedSignatory", letterOfIntent.AuthorizedSignatory);
-                parameters.Add("@IsAccepted", letterOfIntent.IsAccepted);
-                parameters.Add("@AcceptedDate", letterOfIntent.AcceptedDate);
+            var sql = "SELECT * FROM LetterOfIntent WHERE LOIId = @Id AND CompanyId = @CompanyId";
+            return await _db.QueryFirstOrDefaultAsync<LetterOfIntent>(sql, new { Id = id, CompanyId = companyId });
+        }
 
-                string sql = @"
-                    INSERT INTO LetterOfIntent
-                    (CandidateName, FatherName, Address, Email, Phone, Position, Department,
-                     DateOfJoining, Location, Stipend, Salary, Duration, IssueDate, CompanyId,
-                     CompanyName, CompanyAddress, TermsAndConditions, AuthorizedSignatory,
-                     IsAccepted, AcceptedDate)
-                    VALUES
-                    (@CandidateName, @FatherName, @Address, @Email, @Phone, @Position, @Department,
-                     @DateOfJoining, @Location, @Stipend, @Salary, @Duration, @IssueDate, @CompanyId,
-                     @CompanyName, @CompanyAddress, @TermsAndConditions, @AuthorizedSignatory,
-                     @IsAccepted, @AcceptedDate);
-                    SELECT CAST(SCOPE_IDENTITY() as int);";
+        public async Task<List<LetterOfIntent>> GetAllAsync(int companyId)
+        {
+            var sql = @"
+        SELECT *
+        FROM LetterOfIntent
+        WHERE CompanyId = @CompanyId
+        ORDER BY IssueDate DESC";
 
-                return await connection.ExecuteScalarAsync<int>(sql, parameters);
-            }
-            catch (Exception ex)
+            var result = await _db.QueryAsync<LetterOfIntent>(
+                sql, new { CompanyId = companyId });
+
+            return result.AsList();
+        }
+
+        public async Task<bool> DeleteAsync(int id, int companyId, IDbTransaction? transaction = null)
+        {
+            var sql = "DELETE FROM LetterOfIntent WHERE LOIId  = @Id AND CompanyId = @CompanyId";
+            var rows = await _db.ExecuteAsync(sql, new { Id = id, CompanyId = companyId }, transaction: transaction);
+            return rows > 0;
+        }
+
+        public async Task<bool> AcceptAsync(
+    int loiId,
+    int companyId,
+    int updatedBy,
+    DateTime acceptedDate,
+    IDbTransaction transaction)
+        {
+            var sql = @"
+        UPDATE LetterOfIntent
+        SET
+            IsAccepted = 1,
+            AcceptedDate = @AcceptedDate,
+            UpdatedBy = @UpdatedBy,
+            UpdatedOn = @UpdatedOn
+        WHERE
+            LOIId = @LOIId
+            AND CompanyId = @CompanyId
+            AND IsAccepted = 0";
+
+            var rows = await _db.ExecuteAsync(sql, new
             {
-                Console.WriteLine("[ERROR] LetterOfIntentRepository.CreateLetterOfIntentAsync failed: " + ex.Message);
-                throw;
-            }
+                LOIId = loiId,
+                CompanyId = companyId,
+                AcceptedDate = acceptedDate,
+                UpdatedBy = updatedBy,
+                UpdatedOn = DateTime.UtcNow
+            }, transaction);
+
+            return rows > 0;
         }
     }
 }

@@ -1,12 +1,16 @@
-﻿using HIT.BLL.Interfaces;
+﻿using HIT.BLL.DTOs.Forms;
+using HIT.BLL.Interfaces;
 using HIT.BLL.Interfaces.Forms;
 using HIT.Common.DTOs.Forms.ExperienceLetterDTO;
 using HIT.Common.Interfaces;
 using HIT.DAL.Interfaces.Forms;
+using HIT.DAL.Models.Forms;
+using HIT.DAL.Models.Forms.ConfirmationLetterModel;
 using HIT.DAL.Models.Forms.ExperienceLetterModel;
 using Microsoft.AspNetCore.Http;
 using System;
 using System.Collections.Generic;
+using System.Data;
 using System.Linq;
 using System.Security.Claims;
 using System.Threading.Tasks;
@@ -15,163 +19,168 @@ namespace HIT.BLL.Services.Forms
 {
     public class ExperienceLetterService : IExperienceLetterService
     {
-        private readonly IExperienceLetterRepository _experienceLetterRepository;
+        private readonly IExperienceLetterRepository _repo;
+        private readonly IDbConnection _db;
         private readonly IHttpContextAccessor _httpContextAccessor;
         private readonly ITokenHelper _tokenHelper;
-        private readonly ICloudinaryService _cloudinaryService;
+        private readonly ILetterMasterService _letterMasterService;
 
         public ExperienceLetterService(
-            IExperienceLetterRepository experienceLetterRepository,
+            IExperienceLetterRepository repo,
+            IDbConnection db,
             IHttpContextAccessor httpContextAccessor,
             ITokenHelper tokenHelper,
-            ICloudinaryService cloudinaryService
-        )
+            ILetterMasterService letterMasterService)
         {
-            _experienceLetterRepository = experienceLetterRepository;
+            _repo = repo;
+            _db = db;
             _httpContextAccessor = httpContextAccessor;
             _tokenHelper = tokenHelper;
-            _cloudinaryService = cloudinaryService;
+            _letterMasterService = letterMasterService;
+        }
+
+        private int GetCurrentUserId()
+        {
+            var userIdClaim = _httpContextAccessor.HttpContext?.User?
+                .FindFirst(ClaimTypes.NameIdentifier)?.Value;
+
+            if (!int.TryParse(userIdClaim, out int userId))
+                throw new UnauthorizedAccessException("Invalid UserId");
+
+            return userId;
         }
 
         private int GetCurrentCompanyId()
         {
             var companyId = _tokenHelper.GetCompanyIdFromHttpContext(_httpContextAccessor.HttpContext);
             if (!companyId.HasValue)
-                throw new UnauthorizedAccessException("Company context missing");
+                throw new UnauthorizedAccessException("CompanyId missing from token");
+
             return companyId.Value;
         }
 
-        private int GetCurrentUserId()
+        public async Task<ExperienceLetterResponseDTO> CreateAsync(ExperienceLetterRequestDTO dto, string? pdfUrl)
         {
-            var userIdClaim = _httpContextAccessor.HttpContext?.User?
-                .Claims.FirstOrDefault(c => c.Type == ClaimTypes.NameIdentifier)?.Value;
+            int companyId = GetCurrentCompanyId();
+            int userId = GetCurrentUserId();
 
-            if (string.IsNullOrEmpty(userIdClaim) || !int.TryParse(userIdClaim, out int userId))
-                throw new UnauthorizedAccessException("User ID not found in token or invalid.");
+            var entity = new ExperienceLetter
+            {
+                EmployeeId = dto.EmployeeId,
+                EmployeeName = dto.EmployeeName,
+                Email = dto.Email,
+                FatherName = dto.FatherName,
+                Designation = dto.Designation,
+                Department = dto.Department,
+                DateOfJoining = dto.DateOfJoining,
+                LastWorkingDay = dto.LastWorkingDay,
+                Remarks = dto.Remarks,
+                ClosingRemarks = dto.ClosingRemarks,
+                FinalWish = dto.FinalWish,
+                IssueDate = dto.IssueDate,
+                AuthorizedPersonName = dto.AuthorizedPersonName,
+                PdfUrl = pdfUrl,
+                CompanyId = companyId,
+                CreatedBy = userId,
+                CreatedOn = DateTime.UtcNow
+            };
 
-            return userId;
-        }
+            // ✅ Ensure connection is open
+            if (_db.State != ConnectionState.Open)
+                _db.Open();
 
-        // ✅ Get experience letter by Id
-        public async Task<ExperienceLetterResponseDto?> GetExperienceLetterByIdAsync(int experienceLetterId)
-        {
+            using var transaction = _db.BeginTransaction();
             try
             {
-                int companyId = GetCurrentCompanyId();
-                var letter = await _experienceLetterRepository.GetExperienceLetterByIdAsync(experienceLetterId, companyId);
-                if (letter == null) return null;
+                // Use transaction in repo call
+                var saved = await _repo.AddAsync(entity, transaction);
 
-                return MapToResponse(letter);
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine("[ERROR] ExperienceLetterService.GetExperienceLetterByIdAsync: " + ex.Message);
-                throw;
-            }
-        }
-
-        // ✅ Get all experience letters
-        public async Task<List<ExperienceLetterResponseDto>> GetAllExperienceLetterAsync()
-        {
-            try
-            {
-                int companyId = GetCurrentCompanyId();
-                var letters = await _experienceLetterRepository.GetAllExperienceLetterAsync(companyId);
-
-                return letters.Select(MapToResponse).ToList();
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine("[ERROR] ExperienceLetterService.GetAllExperienceLetterAsync: " + ex.Message);
-                throw;
-            }
-        }
-
-        // ✅ Create experience letter with digital signature file
-        public async Task<ExperienceLetterResponseDto> CreateExperienceLetterAsync(
-            ExperienceLetterRequestDto request,
-            IFormFile signatureFile)
-        {
-            if (request == null)
-                throw new ArgumentNullException(nameof(request), "Experience letter request cannot be null");
-
-            if (signatureFile == null || signatureFile.Length == 0)
-                throw new ArgumentException("Digital signature file is required.");
-
-            try
-            {
-                int companyId = GetCurrentCompanyId();
-                int userId = GetCurrentUserId();
-
-                // Upload signature to Cloudinary
-                string digitalSignatureUrl;
-                using (var stream = signatureFile.OpenReadStream())
+                // Optionally, make LetterMasterService transactional if it supports it
+                await _letterMasterService.AddLetterAsync(new LetterMaster
                 {
-                    digitalSignatureUrl = await _cloudinaryService.UploadImageAsync(stream, signatureFile.FileName);
-                }
-
-                var experienceLetter = new ExperienceLetter
-                {
-                    OrganizationName = request.OrganizationName,
-                    OrganizationAddress = request.OrganizationAddress,
-                    EmployeeName = request.EmployeeName,
-                    FatherName = request.FatherName,
-                    Designation = request.Designation,
-                    Department = request.Department,
-                    StartDate = request.StartDate,
-                    EndDate = request.EndDate,
-                    IssueDate = request.IssueDate,
-                    Remark = request.Remark,
-                    ClosingRemark = request.ClosingRemark,
-                    FinalWish = request.FinalWish,
-                    AuthorizedPersonName = request.AuthorizedPersonName,
-                    AuthorizedDesignation = request.AuthorizedDesignation,
-                    DigitalSignatureUrl = digitalSignatureUrl, // Cloudinary URL
-                    CompanyLogoUrl = request.CompanyLogoUrl,
+                    LetterType = "ExperienceLetter",
+                    EmployeeId = entity.EmployeeId,
+                    CandidateName = saved.EmployeeName,
+                    PdfUrl = saved.PdfUrl,
+                    Reason = saved.Remarks,
+                    Description = $"Experience Letter for {saved.EmployeeName}",
                     CompanyId = companyId,
-                    CreatedBy = userId,
-                    CreatedOn = DateTime.UtcNow
-                };
+                    IssuedBy = userId,
+                    IssueDate = DateTime.UtcNow
+                }, transaction);
 
-                int experienceLetterId = await _experienceLetterRepository.CreateExperienceLetterAsync(experienceLetter);
-                experienceLetter.ExperienceLetterId = experienceLetterId;
-
-                return MapToResponse(experienceLetter);
+                transaction.Commit();
+                return MapToResponse(saved);
             }
-            catch (Exception ex)
+            catch
             {
-                Console.WriteLine("[ERROR] ExperienceLetterService.CreateExperienceLetterAsync: " + ex.Message);
+                transaction.Rollback();
                 throw;
             }
         }
 
-        // ✅ Mapper: Entity → Response DTO
-        private ExperienceLetterResponseDto MapToResponse(ExperienceLetter entity)
+        public async Task<ExperienceLetterResponseDTO?> GetByIdAsync(int id)
         {
-            return new ExperienceLetterResponseDto
+            var entity = await _repo.GetByIdAsync(id, GetCurrentCompanyId());
+            return entity == null ? null : MapToResponse(entity);
+        }
+
+        public async Task<List<ExperienceLetterResponseDTO>> GetAllAsync()
+        {
+            var list = await _repo.GetAllAsync(GetCurrentCompanyId());
+            var response = new List<ExperienceLetterResponseDTO>();
+
+            foreach (var item in list)
+                response.Add(MapToResponse(item));
+
+            return response;
+        }
+
+
+        public async Task<bool> DeleteAsync(int id)
+        {
+            int companyId = GetCurrentCompanyId();
+
+            // ✅ OPEN CONNECTION FIRST
+            if (_db.State != ConnectionState.Open)
+                _db.Open();
+
+            using var transaction = _db.BeginTransaction();
+            try
             {
-                ExperienceLetterId = entity.ExperienceLetterId,
-                OrganizationName = entity.OrganizationName,
-                OrganizationAddress = entity.OrganizationAddress,
-                EmployeeName = entity.EmployeeName,
-                FatherName = entity.FatherName,
-                Designation = entity.Designation,
-                Department = entity.Department,
-                StartDate = entity.StartDate,
-                EndDate = entity.EndDate,
-                IssueDate = entity.IssueDate,
-                Remark = entity.Remark,
-                ClosingRemark = entity.ClosingRemark,
-                FinalWish = entity.FinalWish,
-                AuthorizedPersonName = entity.AuthorizedPersonName,
-                AuthorizedDesignation = entity.AuthorizedDesignation,
-                DigitalSignatureUrl = entity.DigitalSignatureUrl,
-                CompanyLogoUrl = entity.CompanyLogoUrl,
-                CompanyId = entity.CompanyId,
-                CreatedBy = entity.CreatedBy,
-                CreatedOn = entity.CreatedOn,
-                UpdatedBy = entity.UpdatedBy,
-                UpdatedOn = entity.UpdatedOn
+                var deleted = await _repo.DeleteAsync(id, companyId, transaction);
+                transaction.Commit();
+                return deleted;
+            }
+            catch
+            {
+                transaction.Rollback();
+                throw;
+            }
+        }
+
+        private static ExperienceLetterResponseDTO MapToResponse(ExperienceLetter e)
+        {
+            return new ExperienceLetterResponseDTO
+            {
+                ExperienceLetterId = e.ExperienceLetterId,
+                EmployeeId = e.EmployeeId,
+                EmployeeName = e.EmployeeName,
+                FatherName = e.FatherName,
+                Department = e.Department,
+                Email = e.Email,
+                Designation = e.Designation,
+                DateOfJoining = e.DateOfJoining,
+                LastWorkingDay = e.LastWorkingDay,
+                Remarks = e.Remarks,
+                ClosingRemarks = e.ClosingRemarks,
+                FinalWish = e.FinalWish,
+                IssueDate = e.IssueDate,
+                AuthorizedPersonName = e.AuthorizedPersonName,
+                PdfUrl = e.PdfUrl,
+                CompanyId = e.CompanyId,
+                CreatedBy = e.CreatedBy,
+                CreatedOn = e.CreatedOn
             };
         }
     }

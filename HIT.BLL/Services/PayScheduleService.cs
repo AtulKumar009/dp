@@ -1,12 +1,14 @@
 ﻿using DocumentFormat.OpenXml.Office2010.Excel;
 using HIT.BLL.Interfaces;
 using HIT.Common.DTOs.PaySchedule;
+using HIT.Common.Helpers;
 using HIT.Common.Interfaces;
 using HIT.DAL.Interfaces;
 using HIT.DAL.Models;
 using Microsoft.AspNetCore.Http;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Security.Claims;
 using System.Threading.Tasks;
@@ -92,73 +94,106 @@ namespace HIT.BLL.Services
         /// </summary>
         public async Task<int> ImportFromExcelAsync(IFormFile file, int? companyIdOverride = null, int? userIdOverride = null)
         {
-            if (file == null || file.Length == 0)
-                throw new ArgumentException("No file provided or file is empty.");
-
-            using var stream = file.OpenReadStream();
-            Console.WriteLine($"📥 Starting Excel import: {file.FileName}");
-
-            // Import data as strongly-typed List<PaySchedule>
-            var importedData = await _importExport.ImportAsync(stream) as List<PaySchedule>;
-            if (importedData == null || !importedData.Any())
-                throw new InvalidOperationException("Imported data is empty or not a valid List<PaySchedule>.");
-
-            // Determine CompanyId/UserId: either from override (background job) or HttpContext (API)
-            int companyId = companyIdOverride ?? GetCurrentCompanyId();
-            int userId = userIdOverride ?? GetCurrentUserId();
-
-            int count = 0;
-
-            foreach (var imported in importedData)
+            try
             {
-                if (string.IsNullOrWhiteSpace(imported.Name))
-                {
-                    Console.WriteLine($"[WARN] Skipping empty row {count + 1}");
-                    continue;
-                }
+                if (file == null || file.Length == 0)
+                    throw new Exception("No file uploaded.");
 
-                // Build a fresh model for DB insertion - IGNORE Excel system fields
-                var model = new PaySchedule
-                {
-                    Name = imported.Name?.Trim(),
-                    WorkWeekDays = imported.WorkWeekDays ?? new List<string>(),
-                    SalaryBasedOn = imported.SalaryBasedOn?.Trim(),
-                    OrganizationWorkingDays = imported.OrganizationWorkingDays,
-                    PayOnType = imported.PayOnType?.Trim(),
-                    SpecificPayDay = imported.SpecificPayDay,
-                    FirstPayrollStartFrom = imported.FirstPayrollStartFrom,
-                    PayFrequency = imported.PayFrequency?.Trim(),
-                    CompanyId = companyId,
-                    CreatedBy = userId,
-                    CreatedOn = DateTime.UtcNow,
-                    UpdatedBy = null,
-                    UpdatedOn = null
-                };
+                using var stream = file.OpenReadStream();
 
-                // Debug log
-                Console.WriteLine($"\n[DEBUG] Row {count + 1} ready for insert:");
-                Console.WriteLine($"  Name: {model.Name}");
-                Console.WriteLine($"  WorkWeekDays: {PrettyPrint(model.WorkWeekDays)}");
-                Console.WriteLine($"  SalaryBasedOn: {model.SalaryBasedOn}");
-                Console.WriteLine($"  CompanyId: {model.CompanyId}, CreatedBy: {model.CreatedBy}, CreatedOn: {model.CreatedOn}");
+                List<PayScheduleExcelDTO> rows;
 
                 try
                 {
-                    var id = await _repo.CreateAsync(model);
-                    Console.WriteLine($"[DEBUG] Row {count + 1} INSERTED with ID: {id}");
+                    rows = ExcelHelper.ImportFromExcel<PayScheduleExcelDTO>(stream);
                 }
                 catch (Exception ex)
                 {
-                    Console.WriteLine($"[ERROR] Row {count + 1} FAILED: {ex.Message}");
-                    throw;
+                    Console.WriteLine($"❌ Excel Parsing Failed: {ex.Message}");
+                    throw new Exception("Excel format is invalid. Please download the sample template and try again.");
                 }
 
-                count++;
-            }
+                if (rows == null || rows.Count == 0)
+                    throw new Exception("Excel file is empty or invalid.");
 
-            Console.WriteLine($"✅ Successfully imported {count} rows.");
-            return count;
+                int companyId = companyIdOverride ?? GetCurrentCompanyId();
+                int userId = userIdOverride ?? GetCurrentUserId();
+
+                int inserted = 0;
+
+                string[] dateFormats =
+                {
+            "dd-MM-yyyy HH:mm:ss",
+            "dd/MM/yyyy HH:mm:ss",
+            "MM-dd-yyyy HH:mm:ss",
+            "MM/dd/yyyy HH:mm:ss",
+            "dd-MM-yyyy",
+            "dd/MM/yyyy",
+            "MM-dd-yyyy",
+            "MM/dd/yyyy"
+        };
+
+                foreach (var row in rows)
+                {
+                    try
+                    {
+                        if (string.IsNullOrWhiteSpace(row.Name))
+                        {
+                            Console.WriteLine("⚠ Skipped Row: Name cannot be empty");
+                            continue;
+                        }
+
+                        // FIXED DATE PARSING
+                        DateTime parsedDate;
+
+                        if (!DateTime.TryParseExact(
+                                row.FirstPayrollStartFrom,
+                                dateFormats,
+                                CultureInfo.InvariantCulture,
+                                DateTimeStyles.AllowWhiteSpaces,
+                                out parsedDate))
+                        {
+                            Console.WriteLine($"❌ Invalid Date Format for row '{row.Name}', Value='{row.FirstPayrollStartFrom}'");
+                            continue;
+                        }
+
+                        var model = new PaySchedule
+                        {
+                            Name = row.Name,
+                            WorkWeekDays = (row.WorkWeekDays ?? "")
+                                .Split(',', StringSplitOptions.RemoveEmptyEntries)
+                                .Select(s => s.Trim())
+                                .ToList(),
+
+                            SalaryBasedOn = row.SalaryBasedOn,
+                            OrganizationWorkingDays = row.OrganizationWorkingDays,
+                            PayOnType = row.PayOnType,
+                            SpecificPayDay = row.SpecificPayDay,
+                            FirstPayrollStartFrom = parsedDate,
+                            PayFrequency = row.PayFrequency,
+                            CompanyId = companyId,
+                            CreatedBy = userId,
+                            CreatedOn = DateTime.UtcNow
+                        };
+
+                        await _repo.CreateAsync(model);
+                        inserted++;
+                    }
+                    catch (Exception exRow)
+                    {
+                        Console.WriteLine($"❌ Failed to import row '{row.Name}': {exRow.Message}");
+                    }
+                }
+
+                return inserted;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"❌ Import Failed: {ex.Message}");
+                throw new Exception("Import failed. Check your Excel file and try again.");
+            }
         }
+
 
         // Helper to pretty-print lists
         private string PrettyPrint(IEnumerable<string>? list)
@@ -168,10 +203,38 @@ namespace HIT.BLL.Services
 
         public async Task<byte[]> ExportToExcelAsync()
         {
-            int companyId = GetCurrentCompanyId();
-            var list = await _repo.GetAllAsync(companyId);
-            return await _importExport.ExportAsync(list);
+            try
+            {
+                int companyId = GetCurrentCompanyId();
+                var list = await _repo.GetAllAsync(companyId);
+
+                if (list == null || !list.Any())
+                    throw new Exception("No PaySchedule records found for export.");
+
+                var dtoList = list.Select(x => new PayScheduleExcelDTO
+                {
+                    Name = x.Name,
+                    WorkWeekDays = string.Join(", ", x.WorkWeekDays ?? new List<string>()),
+                    SalaryBasedOn = x.SalaryBasedOn,
+                    OrganizationWorkingDays = x.OrganizationWorkingDays,
+                    PayOnType = x.PayOnType,
+                    SpecificPayDay = x.SpecificPayDay,
+
+                    // 🔥 FIXED: convert to stable string format
+                    FirstPayrollStartFrom = x.FirstPayrollStartFrom.ToString("dd-MM-yyyy HH:mm:ss"),
+
+                    PayFrequency = x.PayFrequency
+                }).ToList();
+
+                return ExcelHelper.ExportToExcel(dtoList);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"❌ Export Failed: {ex.Message}");
+                throw new Exception("Export failed. Something cooked itself — try again.");
+            }
         }
+
 
         // Helpers
         private PaySchedule MapToModel(PayScheduleRequest request)

@@ -5,16 +5,22 @@ using HIT.BLL.Interfaces;
 using HIT.BLL.Interfaces.AdvancePay;
 using HIT.BLL.Interfaces.ApprovalEngine;
 using HIT.BLL.Interfaces.ApprovalMaster;
+using HIT.BLL.Interfaces.ApproverAllocation;
 using HIT.BLL.Interfaces.Attendance;
 using HIT.BLL.Interfaces.AttendanceCalculation;
 using HIT.BLL.Interfaces.BankDetailss;
+using HIT.BLL.Interfaces.Biometric;
 using HIT.BLL.Interfaces.Company;
+using HIT.BLL.Interfaces.Document;
 using HIT.BLL.Interfaces.Employee;
 using HIT.BLL.Interfaces.EmployeeLeave;
 using HIT.BLL.Interfaces.EmployeeSalarySlip;
+using HIT.BLL.Interfaces.EmployeeTravelLocation;
 using HIT.BLL.Interfaces.ESI;
 using HIT.BLL.Interfaces.Expenses;
 using HIT.BLL.Interfaces.Forms;
+using HIT.BLL.Interfaces.Leave_Policy;
+using HIT.BLL.Interfaces.Location;
 using HIT.BLL.Interfaces.ModuleMaster;
 using HIT.BLL.Interfaces.OD;
 using HIT.BLL.Interfaces.PF;
@@ -27,26 +33,32 @@ using HIT.BLL.Interfaces.PunchType;
 using HIT.BLL.Interfaces.RoleListMaster;
 using HIT.BLL.Interfaces.Salary;
 using HIT.BLL.Interfaces.SalaryCalculation;
+using HIT.BLL.Interfaces.SalaryStruct;
 using HIT.BLL.Interfaces.ShiftMapping;
 using HIT.BLL.Interfaces.StatusMaster;
 using HIT.BLL.Interfaces.Subscription.ModuleInterface;
+using HIT.BLL.Interfaces.Subscription.PaymentServie;
 using HIT.BLL.Interfaces.Subscription.PlanModelInterface;
 using HIT.BLL.Interfaces.SubscriptionService;
 using HIT.BLL.Services;
-using Stripe;
-
 using HIT.BLL.Services.AdvancePay;
 using HIT.BLL.Services.ApprovalEngine;
 using HIT.BLL.Services.ApprovalMaster;
+using HIT.BLL.Services.ApproverAllocation;
 using HIT.BLL.Services.Attendance;
 using HIT.BLL.Services.AttendanceCalculation;
 using HIT.BLL.Services.BankDetailss;
+using HIT.BLL.Services.Biometric;
 using HIT.BLL.Services.Company;
+using HIT.BLL.Services.Document;
 using HIT.BLL.Services.EmployeeLeave;
 using HIT.BLL.Services.EmployeeSalarySlip;
+using HIT.BLL.Services.EmployeeTravelLocation;
 using HIT.BLL.Services.ESI;
 using HIT.BLL.Services.Expenses;
 using HIT.BLL.Services.Forms;
+using HIT.BLL.Services.Leave_Policy;
+using HIT.BLL.Services.Location;
 using HIT.BLL.Services.ModuleMaster;
 using HIT.BLL.Services.OD;
 using HIT.BLL.Services.PF;
@@ -59,11 +71,14 @@ using HIT.BLL.Services.PunchType;
 using HIT.BLL.Services.RoleListMaster;
 using HIT.BLL.Services.Salary;
 using HIT.BLL.Services.SalaryCalculation;
+using HIT.BLL.Services.SalaryStruct;
 using HIT.BLL.Services.ShiftMapping;
 using HIT.BLL.Services.StatusMaster;
 using HIT.BLL.Services.Subscription.ModuleService;
+using HIT.BLL.Services.Subscription.PaymentServie;
 using HIT.BLL.Services.Subscription.PlanService;
 using HIT.BLL.Services.Subscription.SubscriptionService;
+using HIT.Common.Exceptions;
 using HIT.Common.Helpers;
 using HIT.Common.Interfaces;
 using HIT.Common.Models;
@@ -72,15 +87,21 @@ using HIT.DAL.Interfaces;
 using HIT.DAL.Interfaces.AdvancePay;
 using HIT.DAL.Interfaces.ApplyLeave;
 using HIT.DAL.Interfaces.ApprovalEngine;
+using HIT.DAL.Interfaces.ApproverAllocation;
 using HIT.DAL.Interfaces.Attendance;
 using HIT.DAL.Interfaces.AttendanceCalculation;
 using HIT.DAL.Interfaces.BankDetailss;
+using HIT.DAL.Interfaces.Biometric;
 using HIT.DAL.Interfaces.Company;
+using HIT.DAL.Interfaces.Document;
 using HIT.DAL.Interfaces.EmployeeAdditional;
 using HIT.DAL.Interfaces.EmployeeSalarySlip;
+using HIT.DAL.Interfaces.EmployeeTravelLocation;
 using HIT.DAL.Interfaces.ESI;
 using HIT.DAL.Interfaces.Expenses;
 using HIT.DAL.Interfaces.Forms;
+using HIT.DAL.Interfaces.Leave_Policy;
+using HIT.DAL.Interfaces.Location;
 using HIT.DAL.Interfaces.ModuleMaster;
 using HIT.DAL.Interfaces.OD;
 using HIT.DAL.Interfaces.PF;
@@ -93,6 +114,7 @@ using HIT.DAL.Interfaces.PunchType;
 using HIT.DAL.Interfaces.RoleListMaster;
 using HIT.DAL.Interfaces.Salary;
 using HIT.DAL.Interfaces.SalaryCalculation;
+using HIT.DAL.Interfaces.SalaryStruct;
 using HIT.DAL.Interfaces.ShiftMapping;
 using HIT.DAL.Interfaces.StatusMaster;
 using HIT.DAL.Interfaces.Subscription;
@@ -102,15 +124,21 @@ using HIT.DAL.Repositories;
 using HIT.DAL.Repositories.AdvancePay;
 using HIT.DAL.Repositories.ApplyLeave;
 using HIT.DAL.Repositories.ApprovalEngine;
+using HIT.DAL.Repositories.ApproverAllocation;
 using HIT.DAL.Repositories.Attendance;
 using HIT.DAL.Repositories.AttendanceCalculation;
 using HIT.DAL.Repositories.BankDetailss;
+using HIT.DAL.Repositories.Biometric;
 using HIT.DAL.Repositories.Company;
+using HIT.DAL.Repositories.Document;
 using HIT.DAL.Repositories.EmployeeAdditional;
 using HIT.DAL.Repositories.EmployeeSalarySlip;
+using HIT.DAL.Repositories.EmployeeTravelLocation;
 using HIT.DAL.Repositories.ESI;
 using HIT.DAL.Repositories.Expenses;
 using HIT.DAL.Repositories.Forms;
+using HIT.DAL.Repositories.Leave_Policy;
+using HIT.DAL.Repositories.Location;
 using HIT.DAL.Repositories.ModuleMaster;
 using HIT.DAL.Repositories.OD;
 using HIT.DAL.Repositories.PF;
@@ -123,6 +151,7 @@ using HIT.DAL.Repositories.PunchType;
 using HIT.DAL.Repositories.RoleListMaster;
 using HIT.DAL.Repositories.Salary;
 using HIT.DAL.Repositories.SalaryCalculation;
+using HIT.DAL.Repositories.SalaryStruct;
 using HIT.DAL.Repositories.ShiftMapping;
 using HIT.DAL.Repositories.StatusMaster;
 using HIT.DAL.Repositories.Subscription.Module;
@@ -137,33 +166,12 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 using Prometheus;
+using Stripe;
 using System.Data;
 using System.Data.SqlClient;
 using System.Security.Claims;
 using System.Text;
-using HIT.BLL.Services.Subscription.PaymentServie;
-using HIT.BLL.Interfaces.Subscription.PaymentServie;
-using HIT.BLL.Interfaces.Document;
-using HIT.BLL.Services.Document;
-using HIT.DAL.Interfaces.Document;
-using HIT.DAL.Repositories.Document;
-using HIT.DAL.Interfaces.Location;
-using HIT.DAL.Repositories.Location;
-using HIT.BLL.Interfaces.Location;
-using HIT.BLL.Services.Location;
-using HIT.DAL.Interfaces.EmployeeTravelLocation;
-using HIT.DAL.Repositories.EmployeeTravelLocation;
-using HIT.BLL.Interfaces.EmployeeTravelLocation;
-using HIT.BLL.Services.EmployeeTravelLocation;
-using HIT.BLL.Interfaces.Biometric;
-using HIT.BLL.Services.Biometric;
-using HIT.DAL.Interfaces.Biometric;
-using HIT.DAL.Repositories.Biometric;
-using HIT.Common.Exceptions;
-using HIT.DAL.Interfaces.ApproverAllocation;
-using HIT.DAL.Repositories.ApproverAllocation;
-using HIT.BLL.Interfaces.ApproverAllocation;
-using HIT.BLL.Services.ApproverAllocation;
+using System.Text.Json;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -389,24 +397,7 @@ builder.Services.AddScoped<IFieldMasterService, FieldMasterService>();
 builder.Services.AddScoped<IJobPostingRepository, JobPostingRepository>();
 builder.Services.AddScoped<IJobPostingService, JobPostingService>();
 
-builder.Services.AddScoped<IAppointmentLetterRepository, AppointmentLetterRepository>();
-builder.Services.AddScoped<IAppointmentLetterService, AppointmentLetterService>();
 
-
-
-builder.Services.AddScoped<INominationDeclarationRepository, NominationDeclarationRepository>();
-builder.Services.AddScoped<INominationDeclarationService, NominationDeclarationService>();
-
-builder.Services.AddScoped<IExperienceLetterRepository, ExperienceLetterRepository>();
-builder.Services.AddScoped<IExperienceLetterService, ExperienceLetterService>();
-
-builder.Services.AddScoped<IOfferLetterService, OfferLetterService>();
-builder.Services.AddScoped<IOfferLetterRepository, OfferLetterRepository>();
-
-builder.Services.AddScoped<IJobPostingRepository, JobPostingRepository>();
-builder.Services.AddScoped<IJobPostingService, JobPostingService>();
-builder.Services.AddScoped<IIncrementLetterRepository, IncrementLetterRepository>();
-builder.Services.AddScoped<IIncrementLetterService, IncrementLetterService>();
 
 builder.Services.AddScoped<IPunchTypeService, PunchTypeService>();
 builder.Services.AddScoped<IPunchTypeRepository, PunchTypeRepository>();
@@ -466,9 +457,82 @@ builder.Services.AddScoped<IEmployeeApproverAllocationRepository, EmployeeApprov
 builder.Services.AddScoped<IEmployeeApproverAllocationService, EmployeeApproverAllocationService>();
 
 
+builder.Services.AddScoped<IEmployeeWorkTypeRepository, EmployeeWorkTypeRepository>();
+builder.Services.AddScoped<IEmployeeWorkTypeService, EmployeeWorkTypeService>();
+
+
+builder.Services.AddScoped<IAttendanceServiceMachine, AttendanceServiceMachine>();
+builder.Services.AddScoped<IAttendanceRepositoryMachine, AttendanceRepositoryMachine>();
+
+builder.Services.AddScoped<IEmployeeDeviceMapRepository, EmployeeDeviceMapRepository>();
+builder.Services.AddScoped<IEmployeeDeviceMapService, EmployeeDeviceMapService>();
+
+
+builder.Services.AddScoped<ILeavePolicyRepository, LeavePolicyRepository>();
+builder.Services.AddScoped<ILeavePolicyService, LeavePolicyService>();
+
+builder.Services.AddScoped<IEmployeeLeavePolicyAllocationService, EmployeeLeavePolicyAllocationService>();
+builder.Services.AddScoped<IEmployeeLeavePolicyAllocationRepository, EmployeeLeavePolicyAllocationRepository>();
+
+
+builder.Services.AddScoped<ISalaryCalculationTypeConfigRepository, SalaryCalculationTypeConfigRepository>();
+builder.Services.AddScoped<ISalaryCalculationTypeConfigService, SalaryCalculationTypeConfigService>();
+
+
+builder.Services.AddScoped<IAttendanceSalaryRuleRepository, AttendanceSalaryRuleRepository>();
+builder.Services.AddScoped<IAttendanceSalaryRuleService, AttendanceSalaryRuleService>();
+
+builder.Services.AddScoped<IDynamicSalaryRuleRepository, DynamicSalaryRuleRepository>();
+builder.Services.AddScoped<IDynamicSalaryRuleService, DynamicSalaryRuleService>();
+
+
+
+// Letter Type Master
+builder.Services.AddScoped<ILetterTypeRepository, LetterTypeRepository>();
+builder.Services.AddScoped<ILetterTypeService, LetterTypeService>();
+// LETTER MASTER DI
+builder.Services.AddScoped<ILetterMasterRepository, LetterMasterRepository>();
+builder.Services.AddScoped<ILetterMasterService, LetterMasterService>();
+//Offer Letter 
+builder.Services.AddScoped<IOfferLetterService, OfferLetterService>();
+builder.Services.AddScoped<IOfferLetterRepository, OfferLetterRepository>();
+//Letter of Intent 
+builder.Services.AddScoped<ILetterOfIntentService, LetterOfIntentService>();
+builder.Services.AddScoped<ILetterOfIntentRepository, LetterOfIntentRepository>();
+//Appointment Letter
+builder.Services.AddScoped<IAppointmentLetterRepository, AppointmentLetterRepository>();
+builder.Services.AddScoped<IAppointmentLetterService, AppointmentLetterService>();
+//Confirmation Letter
+builder.Services.AddScoped<IConfirmationLetterRepository, ConfirmationLetterRepository>();
+builder.Services.AddScoped<IConfirmationLetterService, ConfirmationLetterService>();
+// Increment Letter 
+builder.Services.AddScoped<IIncrementLetterRepository, IncrementLetterRepository>();
+builder.Services.AddScoped<IIncrementLetterService, IncrementLetterService>();
+// Promotion Letter
+builder.Services.AddScoped<IPromotionLetterRepository, PromotionLetterRepository>();
+builder.Services.AddScoped<IPromotionLetterService, PromotionLetterService>();
+// Relieving Letter
+builder.Services.AddScoped<IRelievingLetterRepository, RelievingLetterRepository>();
+builder.Services.AddScoped<IRelievingLetterService, RelievingLetterService>();
+// Experience Letter
+builder.Services.AddScoped<IExperienceLetterRepository, ExperienceLetterRepository>();
+builder.Services.AddScoped<IExperienceLetterService, ExperienceLetterService>();
+// Full & Final
+builder.Services.AddScoped<IFullFinalLetterRepository, FullFinalLetterRepository>();
+builder.Services.AddScoped<IFullFinalLetterService, FullFinalLetterService>();
+// Payslip Template 
+builder.Services.AddScoped<IPayslipTemplateRepository, PayslipTemplateRepository>();
+builder.Services.AddScoped<IPayslipTemplateService, PayslipTemplateService>();
+
+builder.Services.AddScoped<IOrganizationProfileRepository, OrganizationProfileRepository>();
+builder.Services.AddScoped<IOrganizationProfileService, OrganizationProfileService>();
+
+
+
 builder.Services.AddHttpClient<GeoLocationService>();
 builder.Services.AddHttpContextAccessor();
 
+QuestPDF.Settings.License = QuestPDF.Infrastructure.LicenseType.Community;
 
 
 // ✅ 4. Dapper connection
@@ -495,7 +559,6 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             NameClaimType = ClaimTypes.NameIdentifier
         };
 
-        // Map CompanyId from JWT to HttpContext.User
         options.Events = new JwtBearerEvents
         {
             OnTokenValidated = ctx =>
@@ -506,7 +569,6 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
                 if (companyIdClaim != null)
                 {
                     var claimsIdentity = (ClaimsIdentity)ctx.Principal.Identity!;
-                    // Avoid duplicate claim
                     if (!claimsIdentity.HasClaim(c => c.Type == "CompanyId"))
                         claimsIdentity.AddClaim(new Claim("CompanyId", companyIdClaim.Value));
                 }
@@ -527,7 +589,6 @@ builder.Services.AddCors(options =>
 });
 
 builder.Services.AddMemoryCache();
-
 var encryptionKey = builder.Configuration["Encryption:AesKey"];
 AesEncryptionHelper.Initialize(encryptionKey);
 
@@ -537,12 +598,15 @@ builder.Services.AddControllers()
         options.JsonSerializerOptions.PropertyNameCaseInsensitive = true;
         options.JsonSerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter());
     });
+
+// ✅ Add SignalR for live logging
+builder.Services.AddSignalR();
+
 // ✅ 7. Swagger
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(c =>
 {
     c.SwaggerDoc("v1", new OpenApiInfo { Title = "HIT API", Version = "v1" });
-
 
     c.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
     {
@@ -552,7 +616,6 @@ builder.Services.AddSwaggerGen(c =>
         Type = SecuritySchemeType.Http,
         Scheme = "Bearer"
     });
-  
 
     c.AddSecurityRequirement(new OpenApiSecurityRequirement
     {
@@ -569,49 +632,59 @@ builder.Services.AddSwaggerGen(c =>
         }
     });
 });
+
 StripeConfiguration.ApiKey = builder.Configuration["Stripe:SecretKey"];
-
-
 builder.Services.AddHttpContextAccessor();
+// ✅ Before Build
+builder.Services.AddSignalR()
+    .AddJsonProtocol(options =>
+    {
+        options.PayloadSerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
+        options.PayloadSerializerOptions.WriteIndented = false;
+    });
+
 var app = builder.Build();
+
 app.UseForwardedHeaders(new ForwardedHeadersOptions
 {
     ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto
 });
 
-// ✅ 8. DB Ensure (ONLY create if doesn't exist — no delete!)
+// ✅ 8. DB Ensure
 if (app.Environment.IsDevelopment())
 {
     using var scope = app.Services.CreateScope();
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     db.Database.EnsureCreated();
-    
-  
-    
 
     app.UseSwagger();
     app.UseSwaggerUI();
 }
-// ✅ Swagger now outside the 'Development' check — available in all envs
+
+
+
+// ✅ Swagger for all environments
 app.UseSwagger();
 app.UseSwaggerUI(c =>
 {
     c.SwaggerEndpoint("/swagger/v1/swagger.json", "HIT API v1");
-    c.RoutePrefix = "docs"; // 👉 Swagger will be at /docs instead of /
+    c.RoutePrefix = "docs";
 });
-
-
-// ✅ 9. Middleware Pipeline
 app.UseCors("AllowAll");
 app.UseMiddleware<ErrorHandlerMiddleware>();
 app.UseHttpMetrics();
+app.UseStaticFiles(); // ✅ allow logs.html
 app.UseRouting();
 app.UseAuthentication();
+//app.UseMiddleware<RequestLoggingMiddleware>();
 app.UseMiddleware<RateLimitMiddleware>();
 app.UseAuthorization();
 app.UseMiddleware<SubscriptionMiddleware>();
 
-app.MapMetrics();
 app.MapControllers();
+app.MapHub<HIT.API.Hubs.LogHub>("/logHub").AllowAnonymous(); // ✅ key fix
+app.MapMetrics();
 
+// ✅ SignalR Hub for live logs
+// ✅ Run app
 app.Run();

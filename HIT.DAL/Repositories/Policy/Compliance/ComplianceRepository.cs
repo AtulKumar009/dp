@@ -5,8 +5,6 @@ using HIT.DAL.Models.Policy.Compliance;
 using System;
 using System.Collections.Generic;
 using System.Data;
-using System.Linq;
-using System.Text;
 using System.Threading.Tasks;
 
 namespace HIT.DAL.Repositories.Policy.Compliance
@@ -18,24 +16,14 @@ namespace HIT.DAL.Repositories.Policy.Compliance
             try
             {
                 using var connection = DbContextHelper.GetConnection();
-                var parameters = new DynamicParameters();
+                var sql = @"
+                    INSERT INTO ComplianceMaster
+                    (ComplianceName, ComplianceCode, IsEnabled, Description, CreatedBy, CreatedAt, Status, ApplicableStates, RuleCount, CompanyId, IsDeleted)
+                    VALUES
+                    (@ComplianceName, @ComplianceCode, @IsEnabled, @Description, @CreatedBy, @CreatedAt, @Status, @ApplicableStates, @RuleCount, @CompanyId, 0);
+                    SELECT CAST(SCOPE_IDENTITY() as int);";
 
-                parameters.Add("@ComplianceName", model.ComplianceName);
-                parameters.Add("@ComplianceCode", model.ComplianceCode);
-                parameters.Add("@IsEnabled", model.IsEnabled);
-                parameters.Add("@Description", model.Description);
-                parameters.Add("@CreatedBy", model.CreatedBy);
-                parameters.Add("@Status", model.Status);
-                parameters.Add("@ApplicableStates", model.ApplicableStates);
-                parameters.Add("@RuleCount", model.RuleCount);
-
-                // ✅ Add OUTPUT parameter
-                parameters.Add("@NewComplianceId", dbType: DbType.Int32, direction: ParameterDirection.Output);
-
-                await connection.ExecuteAsync("InsertComplianceMaster", parameters, commandType: CommandType.StoredProcedure);
-
-                // ✅ Return the output value
-                return parameters.Get<int>("@NewComplianceId");
+                return await connection.QuerySingleAsync<int>(sql, model);
             }
             catch (Exception ex)
             {
@@ -49,19 +37,36 @@ namespace HIT.DAL.Repositories.Policy.Compliance
             try
             {
                 using var connection = DbContextHelper.GetConnection();
-                var parameters = new DynamicParameters();
-                parameters.Add("@ComplianceId", id);
-                parameters.Add("@ComplianceName", model.ComplianceName);
-                parameters.Add("@ComplianceCode", model.ComplianceCode);
-                parameters.Add("@IsEnabled", model.IsEnabled);
-                parameters.Add("@Description", model.Description);
-                parameters.Add("@ApplicableStates", model.ApplicableStates);
-                parameters.Add("@RuleCount", model.RuleCount);
-                parameters.Add("@UpdatedBy", model.UpdatedBy); 
-                parameters.Add("@UpdatedDate", DateTime.Now); 
-                parameters.Add("@Status", model.Status);
+                var sql = @"
+                    UPDATE ComplianceMaster
+                    SET
+                        ComplianceName = @ComplianceName,
+                        ComplianceCode = @ComplianceCode,
+                        IsEnabled = @IsEnabled,
+                        Description = @Description,
+                        ApplicableStates = @ApplicableStates,
+                        RuleCount = @RuleCount,
+                        Status = @Status,
+                        UpdatedBy = @UpdatedBy,
+                        UpdatedAt = @UpdatedAt
+                    WHERE ComplianceId = @ComplianceId AND CompanyId = @CompanyId AND IsDeleted = 0";
 
-                return await connection.ExecuteAsync("USP_UpdateComplianceMaster", parameters, commandType: CommandType.StoredProcedure);
+                var parameters = new
+                {
+                    ComplianceId = id,
+                    model.ComplianceName,
+                    model.ComplianceCode,
+                    model.IsEnabled,
+                    model.Description,
+                    model.ApplicableStates,
+                    model.RuleCount,
+                    model.Status,
+                    model.UpdatedBy,
+                    UpdatedAt = model.UpdatedAt ?? DateTime.UtcNow,
+                    model.CompanyId
+                };
+
+                return await connection.ExecuteAsync(sql, parameters);
             }
             catch (Exception ex)
             {
@@ -70,20 +75,25 @@ namespace HIT.DAL.Repositories.Policy.Compliance
             }
         }
 
-        public async Task<int> DeleteComplianceAsync(int complianceId, string updatedBy)
+        public async Task<int> DeleteComplianceAsync(int complianceId, int updatedBy, int companyId)
         {
             try
             {
                 using var connection = DbContextHelper.GetConnection();
-                var parameters = new DynamicParameters();
+                var sql = @"
+                    UPDATE ComplianceMaster
+                    SET IsDeleted = 1,
+                        UpdatedBy = @UpdatedBy,
+                        UpdatedAt = @UpdatedAt
+                    WHERE ComplianceId = @ComplianceId AND CompanyId = @CompanyId AND IsDeleted = 0";
 
-                parameters.Add("@ComplianceId", complianceId);
-                parameters.Add("@UpdatedBy", updatedBy);
-                parameters.Add("@ResultCode", dbType: DbType.Int32, direction: ParameterDirection.Output);
-
-                await connection.ExecuteAsync("USP_DeleteCompliance", parameters, commandType: CommandType.StoredProcedure);
-
-                return parameters.Get<int>("@ResultCode");
+                return await connection.ExecuteAsync(sql, new
+                {
+                    ComplianceId = complianceId,
+                    UpdatedBy = updatedBy,
+                    UpdatedAt = DateTime.UtcNow,
+                    CompanyId = companyId
+                });
             }
             catch (Exception ex)
             {
@@ -92,18 +102,21 @@ namespace HIT.DAL.Repositories.Policy.Compliance
             }
         }
 
-        public async Task<ComplianceMaster?> GetComplianceByIdAsync(int complianceId)
+        public async Task<ComplianceMaster?> GetComplianceByIdAsync(int complianceId, int companyId)
         {
             try
             {
                 using var connection = DbContextHelper.GetConnection();
-                var parameters = new DynamicParameters();
-                parameters.Add("@ComplianceId", complianceId);
+                var sql = @"
+                    SELECT *
+                    FROM ComplianceMaster
+                    WHERE ComplianceId = @ComplianceId AND CompanyId = @CompanyId AND IsDeleted = 0";
 
-                return await connection.QueryFirstOrDefaultAsync<ComplianceMaster>(
-                    "USP_GetComplianceById",
-                    parameters,
-                    commandType: CommandType.StoredProcedure);
+                return await connection.QueryFirstOrDefaultAsync<ComplianceMaster>(sql, new
+                {
+                    ComplianceId = complianceId,
+                    CompanyId = companyId
+                });
             }
             catch (Exception ex)
             {
@@ -111,16 +124,18 @@ namespace HIT.DAL.Repositories.Policy.Compliance
                 throw;
             }
         }
-        public async Task<IEnumerable<ComplianceMaster>> GetAllCompliancesAsync()
+
+        public async Task<IEnumerable<ComplianceMaster>> GetAllCompliancesAsync(int companyId)
         {
             try
             {
                 using var connection = DbContextHelper.GetConnection();
-                var result = await connection.QueryAsync<ComplianceMaster>(
-                    "USP_GetAllCompliances",
-                    commandType: CommandType.StoredProcedure);
+                var sql = @"
+                    SELECT *
+                    FROM ComplianceMaster
+                    WHERE CompanyId = @CompanyId AND IsDeleted = 0";
 
-                return result;
+                return await connection.QueryAsync<ComplianceMaster>(sql, new { CompanyId = companyId });
             }
             catch (Exception ex)
             {
@@ -128,7 +143,5 @@ namespace HIT.DAL.Repositories.Policy.Compliance
                 throw;
             }
         }
-
-
     }
 }

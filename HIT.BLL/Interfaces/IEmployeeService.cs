@@ -22,6 +22,7 @@ namespace HIT.BLL.Interfaces
 
         Task<EmployeeComplianceImportSummary> ImportComplianceAsync(Stream fileStream);
         Task<byte[]> ExportComplianceTemplateAsync();
+        Task<string> UpdateProfileImageAsync(int employeeId,Stream imageStream, string fileName, string contentType);
 
 
 

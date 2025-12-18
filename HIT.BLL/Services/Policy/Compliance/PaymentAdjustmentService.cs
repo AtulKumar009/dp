@@ -51,7 +51,6 @@ namespace HIT.BLL.Services.Policy.Compliance
                 {
                     PaymentType = dto.PaymentType,
                     ComplianceId = dto.ComplianceId,
-                    OTRateSlabId = dto.OTRateSlabId,
                     MaxAllowedAmount = dto.MaxAllowedAmount,
                     IsActive = dto.IsActive,
                     IsUserSelectable = dto.IsUserSelectable,
@@ -66,7 +65,8 @@ namespace HIT.BLL.Services.Policy.Compliance
                     EffectiveTo = dto.EffectiveTo,
                     LinkedPaymentAdjustmentId = dto.LinkedPaymentAdjustmentId,
                     CreatedBy = userId,
-                    CreatedDate = DateTime.Now
+                    CreatedDate = DateTime.Now,
+                    CompanyId=companyId
                 };
 
                 var newId = await _repository.CreatePaymentAdjustmentAsync(model);
@@ -76,7 +76,6 @@ namespace HIT.BLL.Services.Policy.Compliance
                     PaymentAdjustmentId = newId,
                     PaymentType = model.PaymentType,
                     ComplianceId = model.ComplianceId,
-                    OTRateSlabId = model.OTRateSlabId,
                     MaxAllowedAmount = model.MaxAllowedAmount,
                     IsActive = model.IsActive,
                     IsUserSelectable = model.IsUserSelectable,
@@ -91,7 +90,8 @@ namespace HIT.BLL.Services.Policy.Compliance
                     EffectiveTo = model.EffectiveTo,
                     LinkedPaymentAdjustmentId = model.LinkedPaymentAdjustmentId,
                     CreatedBy = model.CreatedBy,
-                    CreatedDate = model.CreatedDate
+                    CreatedDate = model.CreatedDate,
+                    CompanyId=model.CompanyId
                 };
 
                 _logger.LogInformation("Payment adjustment created successfully. PaymentAdjustmentId {PaymentAdjustmentId}, User {UserId}", newId, userId);
@@ -119,7 +119,6 @@ namespace HIT.BLL.Services.Policy.Compliance
                     PaymentAdjustmentId = id,
                     PaymentType = dto.PaymentType,
                     ComplianceId = dto.ComplianceId,
-                    OTRateSlabId = dto.OTRateSlabId,
                     MaxAllowedAmount = dto.MaxAllowedAmount,
                     IsActive = dto.IsActive,
                     IsUserSelectable = dto.IsUserSelectable,
@@ -150,7 +149,6 @@ namespace HIT.BLL.Services.Policy.Compliance
                     PaymentAdjustmentId = updatedId,
                     PaymentType = model.PaymentType,
                     ComplianceId = model.ComplianceId,
-                    OTRateSlabId = model.OTRateSlabId,
                     MaxAllowedAmount = model.MaxAllowedAmount,
                     IsActive = model.IsActive,
                     IsUserSelectable = model.IsUserSelectable,
@@ -184,7 +182,9 @@ namespace HIT.BLL.Services.Policy.Compliance
         {
             try
             {
-                var paymentsadjustment = await _repository.GetAllPaymentAdjustmentAsync();
+                int companyId = GetCurrentCompanyId();
+                int userId = GetCurrentUserId();
+                var paymentsadjustment = await _repository.GetAllPaymentAdjustmentAsync( companyId);
                 _logger.LogInformation("Fetched all payment adjustments. Count: {Count}", paymentsadjustment?.Count() ?? 0);
                 return paymentsadjustment.Select(MapToResponse).ToList();
             }
@@ -199,7 +199,9 @@ namespace HIT.BLL.Services.Policy.Compliance
         {
             try
             {
-                var paymentadjustment = await _repository.GetPaymentAdjustmentByIdAsync(id);
+                int companyId = GetCurrentCompanyId();
+
+                var paymentadjustment = await _repository.GetPaymentAdjustmentByIdAsync(id, companyId);
                 if (paymentadjustment == null)
                 {
                     _logger.LogWarning("Payment adjustment not found. Id: {Id}", id);
@@ -214,15 +216,24 @@ namespace HIT.BLL.Services.Policy.Compliance
                 throw;
             }
         }
-
         private int GetCurrentCompanyId()
         {
             var companyId = _tokenHelper.GetCompanyIdFromHttpContext(_httpContextAccessor.HttpContext);
+
+            // Debug logging for claims
+            var claims = _httpContextAccessor.HttpContext?.User?.Claims;
+            if (claims != null)
+            {
+                Console.WriteLine("[DEBUG] Claims in HttpContext:");
+                foreach (var c in claims)
+                    Console.WriteLine($"{c.Type} = {c.Value}");
+            }
+
             if (!companyId.HasValue)
                 throw new UnauthorizedAccessException("Company context missing");
+
             return companyId.Value;
         }
-
         private int GetCurrentUserId()
         {
             var userIdClaim = _httpContextAccessor.HttpContext?.User?
@@ -241,7 +252,6 @@ namespace HIT.BLL.Services.Policy.Compliance
                 PaymentAdjustmentId = model.PaymentAdjustmentId,
                 PaymentType = model.PaymentType,
                 ComplianceId = model.ComplianceId,
-                OTRateSlabId = model.OTRateSlabId,
                 MaxAllowedAmount = model.MaxAllowedAmount,
                 IsActive = model.IsActive,
                 IsUserSelectable = model.IsUserSelectable,
@@ -258,7 +268,8 @@ namespace HIT.BLL.Services.Policy.Compliance
                 CreatedBy = model.CreatedBy,
                 CreatedDate = model.CreatedDate, 
                 UpdatedBy = model.UpdatedBy,
-                UpdatedDate = model.UpdatedDate   
+                UpdatedDate = model.UpdatedDate,
+                CompanyId = model.CompanyId,
             };
         }
     }

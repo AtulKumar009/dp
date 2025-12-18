@@ -10,8 +10,10 @@ using HIT.DAL.Interfaces;
 using HIT.DAL.Interfaces.Company;
 using HIT.DAL.Models;
 using HIT.DAL.Models.EmployeeEntity;
+using HIT.DAL.Repositories;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
+using System.Security.Claims;
 using System.Text.Json;
 
 namespace HIT.BLL.Services
@@ -19,6 +21,7 @@ namespace HIT.BLL.Services
     public class EmployeeService : IEmployeeService
     {
         private readonly IEmployeeRepository _repo;
+        private readonly ICloudinaryService _cloudinaryService;
         private readonly IHttpContextAccessor _httpContextAccessor;
         private readonly ITokenHelper _tokenHelper;
         private readonly IEmailService _emailService;
@@ -34,6 +37,7 @@ namespace HIT.BLL.Services
         public EmployeeService(
             IEmployeeRepository repo,
             IEmailService emailService,
+            ICloudinaryService cloudinaryService,
             IDepartmentRepository deptRepo,
             IDesignationRepository designationRepo,
             IWorkLocationRepository locationRepo,
@@ -47,6 +51,7 @@ namespace HIT.BLL.Services
         {
             _repo = repo;
             _emailService = emailService;
+            _cloudinaryService = cloudinaryService;
             _deptRepo = deptRepo;
             _designationRepo = designationRepo;
             _locationRepo = locationRepo;
@@ -57,6 +62,65 @@ namespace HIT.BLL.Services
             _esiEmployeeService = esiEmployeeService;
             _tokenHelper = tokenHelper;
             _logger = logger;
+        }
+
+        public async Task<string> UpdateProfileImageAsync(
+    int employeeId,
+    Stream imageStream,
+    string fileName,
+    string contentType)
+        {
+            try
+            {
+                _logger.LogInformation(
+                    "Updating profile image for EmployeeId={EmployeeId}",
+                    employeeId);
+
+                // 1️⃣ Validate employee exists
+                var employee = await _repo.GetByIdAsync(employeeId);
+                if (employee == null)
+                    throw new KeyNotFoundException($"Employee {employeeId} not found.");
+
+                // 2️⃣ Upload image to Cloudinary
+                var imageUrl = await _cloudinaryService.UploadImageAsync(
+                    imageStream,
+                    fileName);
+
+                if (string.IsNullOrWhiteSpace(imageUrl))
+                    throw new Exception("Cloudinary image upload failed.");
+
+                // 3️⃣ Persist image metadata (old image auto-deactivated in repo)
+                var employeeImage = new EmployeeImage
+                {
+                    EmployeeId = employeeId,
+                    ImageUrl = imageUrl,
+                    ImageCategory = "Profile",
+                    CreatedBy = GetCurrentUserId(),
+                    CompanyId = GetCurrentCompanyId()
+                };
+
+                await _repo.CreateProfileImageforEmployee(employeeImage);
+
+                _logger.LogInformation(
+                    "Profile image updated successfully for EmployeeId={EmployeeId}",
+                    employeeId);
+
+                return imageUrl;
+            }
+            catch (KeyNotFoundException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(
+                    ex,
+                    "Failed to update profile image for EmployeeId={EmployeeId}",
+                    employeeId);
+
+                throw new Exception(
+                    "Unable to update profile image. Please try again later.");
+            }
         }
         public async Task<byte[]> ExportComplianceTemplateAsync()
         {
@@ -88,12 +152,12 @@ namespace HIT.BLL.Services
 
                         // ⭐ PF Details
                         PFNumber = pf?.PfNumber ?? "",
-                        IsPFOptOut = pf?.IsOptedOut == true ? "Yes" : "No",
+                        IsPFOptOut = pf?.IsOptedOut == true ? "True" : "False",
                         PFSettingsId = pf?.PFSettingsId?.ToString() ?? "",
 
                         // ⭐ ESI Details
                         ESINumber = esi?.ESINumber ?? "",
-                        ESIApplicable = esi?.IsApplicable == true ? "Yes" : "No",
+                        ESIApplicable = esi?.IsApplicable == true ? "True" : "False",
                         ESICoverageStart = esi?.CoverageStartDate.ToString("yyyy-MM-dd") ?? ""
                     };
                 }).ToList();
@@ -202,11 +266,21 @@ namespace HIT.BLL.Services
                         {
                             var existingESI = await _esiEmployeeService.GetEmployeeESIDetailsByEmployeeIdAsync(employee.Id);
 
+                            // Get raw value from Excel row
+                            bool esiApplicableBool = true; // default
+                            if (!string.IsNullOrWhiteSpace(item.ESIApplicableRaw))
+                            {
+                                esiApplicableBool = item.ESIApplicableRaw.Trim().Equals("Yes", StringComparison.OrdinalIgnoreCase);
+                            }
+
+                           
+
+                            // Use this in your request
                             var esiRequest = new EmployeeESIDetailsRequest
                             {
                                 EmployeeId = employee.Id,
                                 ESINumber = item.ESINumber,
-                                IsApplicable = item.ESIApplicable ?? true,
+                                IsApplicable = esiApplicableBool,
                                 CoverageStartDate = item.ESICoverageStart ?? DateTime.UtcNow
                             };
 
@@ -238,7 +312,7 @@ namespace HIT.BLL.Services
 
             return summary;
         }
-
+   
         public async Task<int> CreateAsync(EmployeeRequest request)
         {
             try
@@ -351,20 +425,22 @@ namespace HIT.BLL.Services
             {
                 _logger.LogInformation("Fetching employee by ID={Id}", id);
 
-                var data = await _repo.GetByIdAsync(id);
-
-                if (data == null)
+                var employee = await _repo.GetByIdAsync(id);
+                if (employee == null)
                 {
                     _logger.LogWarning("Employee not found with ID={Id}", id);
                     throw new KeyNotFoundException($"Employee with ID {id} was not found.");
                 }
 
-                return MapToResponse(data);
+                // 👇 fetch image separately
+                var profileImage = await _repo
+                    .GetActiveEmployeeImageAsync(employee.Id, "Profile");
+
+                return MapToResponse(employee, profileImage);
             }
-            catch (KeyNotFoundException ex)
+            catch (KeyNotFoundException)
             {
-                _logger.LogWarning(ex, "GetByIdAsync: Not found error for ID={Id}", id);
-                throw; // controller handles
+                throw;
             }
             catch (Exception ex)
             {
@@ -381,21 +457,31 @@ namespace HIT.BLL.Services
                 int companyId = GetCurrentCompanyId();
                 _logger.LogInformation("Fetching all employees for CompanyId={CompanyId}", companyId);
 
-                var list = await _repo.GetAllByCompanyIdAsync(companyId);
+                var employees = await _repo.GetAllByCompanyIdAsync(companyId);
 
-                if (list == null )
-                {
-                    _logger.LogWarning("No employees found for CompanyId={CompanyId}", companyId);
+                if (employees == null || !employees.Any())
                     return new List<EmployeeResponse>();
-                }
 
-                return list.Select(MapToResponse).ToList();
+                // 👇 fetch all profile images in ONE call
+                var images = await _repo.GetActiveEmployeeImagesByEmployeeIdsAsync(
+                    employees.Select(e => e.Id),
+                    "Profile");
+
+                var imageLookup = images
+                    .GroupBy(i => i.EmployeeId)
+                    .ToDictionary(g => g.Key, g => g.First());
+
+                return employees.Select(emp =>
+                {
+                    imageLookup.TryGetValue(emp.Id, out var profileImage);
+                    return MapToResponse(emp, profileImage);
+                }).ToList();
             }
             catch (Exception ex)
             {
                 _logger.LogError(ex,
-                    "Unexpected error in GetAllAsync for CompanyId={CompanyId}. Message={Message}",
-                    GetCurrentCompanyId(), ex.Message);
+                    "Unexpected error in GetAllAsync for CompanyId={CompanyId}",
+                    GetCurrentCompanyId());
 
                 throw new Exception("Unable to load employees right now. Please try again later.");
             }
@@ -411,7 +497,7 @@ namespace HIT.BLL.Services
             var summary = new EmployeeImportSummary { TotalProcessed = list.Count };
             int companyId = GetCurrentCompanyId();
 
-            _logger.LogInformation("Starting employee import for {Count} employees", list.Count);
+            _logger.LogInformation("🚀 Starting employee import | Total={Count}", list.Count);
 
             // Cache version
             var existingEmployees = await _repo.GetAllByCompanyIdAsync(companyId);
@@ -420,13 +506,22 @@ namespace HIT.BLL.Services
             {
                 try
                 {
-                    _logger.LogInformation("Processing employee {Code} - {Email}", item.EmployeeCode, item.WorkEmail);
+                    _logger.LogInformation("🔍 Processing employee | Code={Code}, Email={Email}",
+                        item.EmployeeCode, item.WorkEmail);
 
-                    // --- Aadhaar normalization (ONLY change added) ---
-                    item.AadhaarCardNumber = string.IsNullOrWhiteSpace(item.AadhaarCardNumber)
-                        ? null
-                        : item.AadhaarCardNumber.Trim();
-                    // -------------------------------------------------
+                    // Aadhaar cleanup
+                    // Force Aadhaar to string and remove scientific notation issues
+                    if (!string.IsNullOrWhiteSpace(item.AadhaarCardNumber))
+                    {
+                        // Remove whitespace
+                        item.AadhaarCardNumber = item.AadhaarCardNumber.Trim();
+
+                        // If Excel parsed as number, convert safely
+                        if (double.TryParse(item.AadhaarCardNumber, out double numeric))
+                        {
+                            item.AadhaarCardNumber = numeric.ToString("0"); // ensures full digits
+                        }
+                    }
 
                     // Check if employee exists
                     var existing = existingEmployees.FirstOrDefault(e =>
@@ -439,11 +534,13 @@ namespace HIT.BLL.Services
                     var dept = await _deptRepo.GetByNameAsync(item.DepartmentName, companyId);
                     if (dept == null)
                     {
-                        _logger.LogInformation("Creating new department: {Dept}", item.DepartmentName);
+                        _logger.LogInformation("📁 Creating new Department: {Dept}", item.DepartmentName);
 
                         int id = await _deptRepo.CreateAsync(new Department { Name = item.DepartmentName }, companyId);
                         dept = await _deptRepo.GetByIdAsync(id, companyId);
                         summary.CreatedDepartments.Add(item.DepartmentName);
+
+                        _logger.LogInformation("✔ Department created | Name={Name}, Id={Id}", item.DepartmentName, id);
                     }
 
                     // ------------------------------
@@ -452,7 +549,7 @@ namespace HIT.BLL.Services
                     var desig = await _designationRepo.GetByTitleAsync(item.DesignationTitle, companyId);
                     if (desig == null)
                     {
-                        _logger.LogInformation("Creating new designation: {Desig}", item.DesignationTitle);
+                        _logger.LogInformation("📌 Creating new Designation: {Desig}", item.DesignationTitle);
 
                         int id = await _designationRepo.CreateAsync(new Designation
                         {
@@ -462,6 +559,9 @@ namespace HIT.BLL.Services
 
                         desig = await _designationRepo.GetByIdAsync(id);
                         summary.CreatedDesignations.Add(item.DesignationTitle);
+
+                        _logger.LogInformation("✔ Designation created | Title={Title}, Id={Id}",
+                            item.DesignationTitle, id);
                     }
 
                     // ------------------------------
@@ -470,7 +570,7 @@ namespace HIT.BLL.Services
                     var location = await _locationRepo.GetByNameAsync(item.WorkLocationName, companyId);
                     if (location == null)
                     {
-                        _logger.LogInformation("Creating new work location: {Loc}", item.WorkLocationName);
+                        _logger.LogInformation("📍 Creating new Work Location: {Loc}", item.WorkLocationName);
 
                         int id = await _locationRepo.CreateAsync(new WorkLocation
                         {
@@ -484,6 +584,9 @@ namespace HIT.BLL.Services
 
                         location = await _locationRepo.GetByIdAsync(id);
                         summary.CreatedWorkLocations.Add(item.WorkLocationName);
+
+                        _logger.LogInformation("✔ Work Location created | Name={Name}, Id={Id}",
+                            item.WorkLocationName, id);
                     }
 
                     // ------------------------------
@@ -492,7 +595,7 @@ namespace HIT.BLL.Services
                     var paySchedule = await _payScheduleRepo.GetByNameAsync(item.PayScheduleName, companyId);
                     if (paySchedule == null)
                     {
-                        _logger.LogInformation("Creating new pay schedule: {PS}", item.PayScheduleName);
+                        _logger.LogInformation("⏱ Creating new Pay Schedule: {PS}", item.PayScheduleName);
 
                         int id = await _payScheduleRepo.CreateAsync(new PaySchedule
                         {
@@ -509,9 +612,12 @@ namespace HIT.BLL.Services
 
                         paySchedule = await _payScheduleRepo.GetByIdAsync(id);
                         summary.CreatedPaySchedules.Add(item.PayScheduleName);
+
+                        _logger.LogInformation("✔ Pay Schedule created | Name={Name}, Id={Id}",
+                            item.PayScheduleName, id);
                     }
 
-                    // Assign ID
+                    // Assign ID for new employee
                     item.PayScheduleId = paySchedule.Id;
 
                     // ------------------------------
@@ -519,7 +625,7 @@ namespace HIT.BLL.Services
                     // ------------------------------
                     if (existing != null)
                     {
-                        _logger.LogInformation("Updating existing employee: {Emp}", existing.EmployeeCode);
+                        _logger.LogInformation("🔄 Updating existing employee | Code={Code}", existing.EmployeeCode);
 
                         existing.FullName = item.FullName;
                         existing.DateOfJoining = item.DateOfJoining;
@@ -530,12 +636,14 @@ namespace HIT.BLL.Services
                         existing.DesignationId = desig.Id;
                         existing.WorkLocationId = location.Id;
                         existing.PayScheduleId = item.PayScheduleId;
-                        existing.AadhaarCardNumber = item.AadhaarCardNumber; // stays null if not provided
+                        existing.AadhaarCardNumber = item.AadhaarCardNumber;
                         existing.PortalAccessEnabled = item.PortalAccessEnabled;
 
                         await _repo.UpdateAsync(existing);
 
                         summary.Updated++;
+
+                        _logger.LogInformation("✔ Employee updated | Code={Code}", existing.EmployeeCode);
                         continue;
                     }
 
@@ -557,31 +665,43 @@ namespace HIT.BLL.Services
                         PayScheduleId = item.PayScheduleId,
                         PortalAccessEnabled = item.PortalAccessEnabled,
                         CompanyId = companyId,
-                        AadhaarCardNumber = item.AadhaarCardNumber // will be null if blank
+                        AadhaarCardNumber = item.AadhaarCardNumber
                     };
 
                     var newId = await _repo.CreateAsync(emp);
 
                     summary.Inserted++;
 
+                    _logger.LogInformation("🆕 Employee created | Code={Code}, Id={Id}",
+                        item.EmployeeCode, newId);
+
                     if (item.PortalAccessEnabled)
+                    {
+                        _logger.LogInformation("📧 Sending setup email to {Email}", item.WorkEmail);
                         await SendSetupEmailAsync(item.WorkEmail, item.FullName, newId);
+                    }
 
                     // Refresh cache
                     existingEmployees = await _repo.GetAllByCompanyIdAsync(companyId);
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogError(ex, "Error importing employee {Code} ({Email})",
+                    _logger.LogError(ex,
+                        "❌ Error importing employee | Code={Code}, Email={Email}",
                         item.EmployeeCode, item.WorkEmail);
 
-                    summary.Errors.Add($"{item.EmployeeCode?.ToUpper()} ({item.WorkEmail}) - {ex.Message}");
+                    summary.Errors.Add(
+                        $"{item.EmployeeCode?.ToUpper()} ({item.WorkEmail}) - {ex.Message}"
+                    );
                 }
             }
 
-            _logger.LogInformation("Employee import finished. Inserted: {I}, Updated: {U}", summary.Inserted, summary.Updated);
+            _logger.LogInformation("🏁 Import finished | Inserted={I}, Updated={U}, Errors={E}",
+                summary.Inserted, summary.Updated, summary.Errors.Count);
+
             return summary;
         }
+
 
 
 
@@ -602,7 +722,7 @@ namespace HIT.BLL.Services
                 var encryptedToken = AesEncryptionHelper.EncryptQueryString(jsonPayload);
                 var encodedToken = Uri.EscapeDataString(encryptedToken);
 
-                var setupLink = $"https://digipaystagging.digicodesoftware.com/setup-password?token={encodedToken}";
+                var setupLink = $"https://digipay.digicodesoftware.com/setup-password?token={encodedToken}";
 
                 Console.WriteLine($"[TOKEN DEBUG] Encrypted setup token for {email}: {encryptedToken}");
 
@@ -793,25 +913,43 @@ namespace HIT.BLL.Services
             PortalAccessEnabled = req.PortalAccessEnabled
         };
 
-        private EmployeeResponse MapToResponse(Employee model) => new()
+      
+        private EmployeeResponse MapToResponse(
+    Employee model,
+    EmployeeImage? profileImage)
         {
-            Id = model.Id,
-            EmployeeCode = model.EmployeeCode,
-            FullName = model.FullName,
-            DateOfJoining = model.DateOfJoining,
-            WorkEmail = model.WorkEmail,
-            MobileNumber = model.MobileNumber,
-            IsDirector = model.IsDirector,
-            Gender = model.Gender,
-            DepartmentId = model.DepartmentId,
-            DesignationId = model.DesignationId,
-            AadhaarCardNumber=model.AadhaarCardNumber,
-            WorkLocationId = model.WorkLocationId,
-            PayScheduleId = model.PayScheduleId,
-            CompanyId = model.CompanyId,
-            PortalAccessEnabled = model.PortalAccessEnabled
-        };
-         
+            return new EmployeeResponse
+            {
+                Id = model.Id,
+                EmployeeCode = model.EmployeeCode,
+                FullName = model.FullName,
+                DateOfJoining = model.DateOfJoining,
+                WorkEmail = model.WorkEmail,
+                MobileNumber = model.MobileNumber,
+                IsDirector = model.IsDirector,
+                Gender = model.Gender,
+                DepartmentId = model.DepartmentId,
+                DesignationId = model.DesignationId,
+                WorkLocationId = model.WorkLocationId,
+                PayScheduleId = model.PayScheduleId,
+                CompanyId = model.CompanyId,
+                PortalAccessEnabled = model.PortalAccessEnabled,
+                AadhaarCardNumber = model.AadhaarCardNumber,
+
+                // 👇 null if no image exists (by design)
+                ProfileImageUrl = profileImage?.ImageUrl
+            };
+        }
+        private int GetCurrentUserId()
+        {
+            var userIdClaim = _httpContextAccessor.HttpContext?.User?
+                .Claims.FirstOrDefault(c => c.Type == ClaimTypes.NameIdentifier)?.Value;
+
+            if (string.IsNullOrEmpty(userIdClaim) || !int.TryParse(userIdClaim, out int userId))
+                throw new UnauthorizedAccessException("User ID not found in token or invalid");
+
+            return userId;
+        }
         private int GetCurrentCompanyId()
         {
             var companyId = _tokenHelper.GetCompanyIdFromHttpContext(_httpContextAccessor.HttpContext);

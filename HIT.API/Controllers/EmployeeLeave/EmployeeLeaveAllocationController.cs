@@ -32,7 +32,7 @@ namespace HIT.API.Controllers.EmployeeLeave
             catch (EmployeeLeaveAllocationException ex)
             {
                 _logger.LogWarning(ex, "No allocations found");
-                return NotFound(new { success = false, message = ex.Message, data = new List<EmployeeLeaveAllocationResponse>() });
+                return NotFound(new { success = false, message = ex.Message });
             }
             catch (Exception ex)
             {
@@ -162,7 +162,7 @@ namespace HIT.API.Controllers.EmployeeLeave
             public IFormFile File { get; set; }
         }
 
-        [HttpPost("import")]
+        [HttpPost("import-leave-allocated")]
         [Consumes("multipart/form-data")]
         public async Task<IActionResult> ImportFromExcel([FromForm] LeaveAllocationImportRequest request)
         {

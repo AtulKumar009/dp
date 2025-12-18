@@ -62,8 +62,7 @@ namespace HIT.Common.DTOs.Policy.Compliance
         public string? Status { get; set; }
 
         // CreatedBy will be set from token/session
-        public int? CreatedBy { get; set; }
-        public int? UpdatedBy { get; set; }
+       
 
     }
 }

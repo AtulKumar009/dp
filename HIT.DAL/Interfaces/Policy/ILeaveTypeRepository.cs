@@ -17,6 +17,8 @@ namespace HIT.DAL.Interfaces.Policy
         //Task<bool> DeleteLeaveTypeAsync(int leaveTypeId);
         // Task<IEnumerable<LeaveTypeMaster>> GetActiveLeaveTypesAsync();
         Task<IEnumerable<LeaveTypeMaster>> GetActiveLeaveTypesAsync(int companyId);
+        Task<LeaveTypeMaster?> GetByNameAsync(string leaveName, int companyId);
+
         Task<bool> MapLeaveTypeToRoleAsync(int leaveTypeId, int roleId, int companyId);
         // Task<bool> MapLeaveTypeToRoleAsync(int leaveTypeId, int roleId);
 

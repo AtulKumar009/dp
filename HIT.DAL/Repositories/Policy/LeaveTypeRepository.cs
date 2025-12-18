@@ -25,7 +25,28 @@ namespace HIT.DAL.Repositories.Policy
         {
             _connectionString = configuration.GetConnectionString("DefaultConnection");
         }
+        public async Task<LeaveTypeMaster?> GetByNameAsync(string leaveName, int companyId)
+        {
+            try
+            {
+                using (var connection = new SqlConnection(_connectionString))
+                {
+                    var normalizedName = leaveName?.Trim();
+                    if (string.IsNullOrEmpty(normalizedName))
+                        return null;
 
+                    return await connection.QueryFirstOrDefaultAsync<LeaveTypeMaster>(
+                        @"SELECT * FROM LeaveTypeMaster 
+                  WHERE LeaveName = @LeaveName AND CompanyId = @CompanyId",
+                        new { LeaveName = normalizedName, CompanyId = companyId });
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Exception in GetByNameAsync: {ex.Message}");
+                throw;
+            }
+        }
         public async Task<LeaveTypeMaster?> SaveOrUpdateAndFetchAsync(LeaveTypeMaster model)
         {
             try

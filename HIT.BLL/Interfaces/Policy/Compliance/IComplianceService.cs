@@ -11,7 +11,7 @@ namespace HIT.BLL.Interfaces.Policy.Compliance
     {
         Task<ComplianceResponseDTO> CreateComplianceAsync(ComplianceRequestDTO request);
         Task<ComplianceResponseDTO> UpdateComplianceAsync(int id, ComplianceRequestDTO request);
-        Task<int> DeleteComplianceAsync(int id, string updatedBy);
+        Task<int> DeleteComplianceAsync(int id);
         Task<ComplianceResponseDTO?> GetComplianceByIdAsync(int complianceId);
         Task<IEnumerable<ComplianceResponseDTO>> GetAllCompliancesAsync();
 

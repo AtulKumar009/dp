@@ -14,8 +14,8 @@ namespace HIT.Common.DTOs.Policy.AttendancePolicy
 
         // Mappings
         public List<int> ShiftIds { get; set; } = new();
-        public decimal FullDayHours { get; set; } = 8; // default 8
-        public decimal HalfDayHours { get; set; } = 4; // default 4
+        public decimal FullDayHours { get; set; } = 8;
+        public decimal HalfDayHours { get; set; } = 4;
 
         public List<int> WorkTypeIds { get; set; } = new();
         public List<int> DepartmentIds { get; set; } = new();
@@ -32,11 +32,6 @@ namespace HIT.Common.DTOs.Policy.AttendancePolicy
 
         public List<int> WeekendPolicyIds { get; set; } = new();
         public List<int> WeekendPolicyMappingIds { get; set; } = new();
-      //  public List<int> WorkLocationPolicyIds { get; set; } = new();
-      //  public List<int> GatePassPolicyIds { get; set; } = new();
-      //  public List<int> CompOffRuleIds { get; set; } = new();
-       // public List<int> PolicyRuleMappingIds { get; set; } = new();
-       // public List<int> EmployeePolicyMappingIds { get; set; } = new();
 
         // Configs
         public AttendanceInputConfig AttendanceInputConfig { get; set; } = new();
@@ -44,7 +39,23 @@ namespace HIT.Common.DTOs.Policy.AttendancePolicy
         public SalaryIntegrationConfig SalaryIntegration { get; set; } = new();
         public ExceptionHandlingConfig ExceptionHandling { get; set; } = new();
 
+        // ⭐ NEW RULES (stored as JSON in AdditionalMetadataJson) ⭐
+        public AttendancePolicyExtendedRules ExtendedRules { get; set; } = new();
+
         public string AdditionalMetadataJson { get; set; } = "{}";
-       
+    }
+
+    // New extended rules container
+    public class AttendancePolicyExtendedRules
+    {
+        public bool IsSandwichRuleApplicable { get; set; }
+        public ShortLeaveConfig ShortLeave { get; set; } = new();
+    }
+
+    public class ShortLeaveConfig
+    {
+        public bool IsShortLeaveAllowed { get; set; }
+        public int MaxShortLeavesPerMonth { get; set; }
+        public int MaxHoursPerShortLeave { get; set; }
     }
 }

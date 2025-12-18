@@ -1,4 +1,5 @@
 ﻿using HIT.Common.DTOs.Forms;
+using HIT.Common.DTOs.Forms.LetterOfIntentDTO;
 using HIT.DAL.Models.Forms;
 using Microsoft.AspNetCore.Http;
 using System;
@@ -11,13 +12,13 @@ namespace HIT.BLL.Interfaces.Forms
 {
     public interface IAppointmentLetterService
     {
-       
-        Task<List<AppointmentLetterResponseDto>> GetAllAppointmentLettersAsync();
-        Task<AppointmentLetterResponseDto> GetAppointmentLetterByIdAsync(int appointmentId);
-        Task<AppointmentLetterResponseDto> CreateAppointmentLetterAsync(
-      AppointmentLetterRequestDto request,
-      IFormFile signatureFile,
-      IFormFile? companyLogoFile = null);
+        Task<AppointmentLetterResponseDto> CreateAsync(
+             AppointmentLetterRequestDto dto,
+             string? pdfUrl);
+
+        Task<AppointmentLetterResponseDto?> GetByIdAsync(int id);
+        Task<List<AppointmentLetterResponseDto>> GetAllAsync();
+        Task<bool> DeleteAsync(int id);
 
     }
 }

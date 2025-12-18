@@ -1,17 +1,19 @@
 ﻿using HIT.Common.DTOs.Forms.OfferLetterDTO;
-using System;
+using HIT.DAL.Models.Forms;
 using System.Collections.Generic;
-using System.Linq;
-using System.Text;
 using System.Threading.Tasks;
 
 namespace HIT.BLL.Interfaces.Forms
 {
     public interface IOfferLetterService
     {
-        Task<OfferLetterResponseDto> CreateOfferLetterAsync(OfferLetterRequestDto request );
-        Task<OfferLetterResponseDto> GetOfferLetterByIdAsync(int offerId);
-        Task<List<OfferLetterResponseDto>> GetAllOfferLettersAsync();
-    }
+        Task<OfferLetterResponseDto> CreateAsync(
+            OfferLetterRequestDto dto,
+            string? pdfUrl);
 
+        Task<OfferLetterResponseDto?> GetByIdAsync(int id);
+        Task<List<OfferLetterResponseDto>> GetAllAsync();
+        Task<OfferLetterResponseDto?> UpdateAsync(OfferLetterUpdateRequestDto dto);
+        Task<bool> DeleteAsync(int id);
+    }
 }

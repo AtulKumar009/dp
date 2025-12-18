@@ -40,6 +40,7 @@ namespace HIT.Common.DTOs.Policy.Compliance
         public DateTime? EffectiveTo { get; set; }
         public int? GracePeriodInMinutes { get; set; }
         public int? ToleranceLimit { get; set; }
+        public int CompanyId { get; set; }
 
         public int? ParentRuleId { get; set; }
         public string? RuleGroupCode { get; set; }

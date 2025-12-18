@@ -1,6 +1,10 @@
-﻿using HIT.BLL.Interfaces.Forms;
+﻿using HIT.BLL.Interfaces;
+using HIT.BLL.Interfaces.Forms;
 using HIT.BLL.Services.Forms;
 using HIT.Common.DTOs.Forms;
+using HIT.Common.DTOs.Forms.LetterOfIntentDTO;
+using HIT.Common.Interfaces;
+using HIT.Common.Model;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -10,104 +14,142 @@ using System.Threading.Tasks;
 
 namespace HIT.API.Controllers.Forms
 {
-    [Route("api/[controller]")]
+
+    [Authorize]
     [ApiController]
-    //[Authorize]  // Uncomment to secure your endpoints
-    public class AppointmentLetterController : ControllerBase
-    {
-        private readonly IAppointmentLetterService _appointmentLetterService;
-        private readonly ILogger<AppointmentLetterService> _logger;
+    [Route("api/[controller]")]
+        public class AppointmentLetterController : ControllerBase
+        {
+            private readonly IAppointmentLetterService _service;
+            private readonly ICloudinaryService _cloudinary;
+            private readonly IEmailService _emailService;
 
         public AppointmentLetterController(
-            
-            IAppointmentLetterService appointmentLetterService,
-            ILogger<AppointmentLetterService> logger
-            
-            )
+    IAppointmentLetterService service,
+    ICloudinaryService cloudinary,
+    IEmailService emailService)
         {
-            _appointmentLetterService = appointmentLetterService;
-            _logger = logger;
+            _service = service;
+            _cloudinary = cloudinary;
+            _emailService = emailService;
         }
 
-        /// <summary>
-        /// Get all appointment letters for current company
-        /// </summary>
-        [HttpGet]
-        public async Task<ActionResult<List<AppointmentLetterResponseDto>>> GetAll()
+        [HttpPost("create")]
+        public async Task<IActionResult> Create([FromForm] AppointmentLetterRequestDto dto)
         {
-            try
+            string? pdfUrl = null;
+            byte[]? fileBytes = null;
+            string? fileName = null;
+            string? contentType = null;
+
+            // 📄 Upload Appointment Letter PDF
+            if (dto.File != null)
             {
-                var letters = await _appointmentLetterService.GetAllAppointmentLettersAsync();
-                return Ok(letters);
+                using var ms = new MemoryStream();
+                await dto.File.CopyToAsync(ms);
+
+                fileBytes = ms.ToArray();
+                fileName = dto.File.FileName;
+                contentType = dto.File.ContentType;
+
+                using var stream = new MemoryStream(fileBytes);
+                pdfUrl = await _cloudinary.UploadFileAsync(
+                    stream,
+                    fileName,
+                    "appointment-letters"
+                );
             }
-            catch (UnauthorizedAccessException ex)
+
+            // 🧾 Save Appointment Letter
+            var result = await _service.CreateAsync(dto, pdfUrl);
+
+            // 📧 SEND APPOINTMENT LETTER EMAIL
+            if (!string.IsNullOrWhiteSpace(dto.Email) && fileBytes != null)
             {
-                return Unauthorized(new { message = ex.Message });
+                var emailBody = $@"
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset='UTF-8'>
+</head>
+<body style='font-family: Arial, Helvetica, sans-serif; color:#333; line-height:1.6;'>
+
+    <p>Dear <strong>{dto.EmployeeName}</strong>,</p>
+
+    <p>
+        We are pleased to offer you an appointment with our organization.
+    </p>
+
+    <p>
+        Please find attached your <strong>Appointment Letter</strong>, 
+        which outlines the terms and conditions of your employment, 
+        including your designation, compensation, and joining details.
+    </p>
+
+    <p>
+        Kindly review the document carefully and reach out to the HR department 
+        should you have any questions or require clarification.
+    </p>
+
+    <p>
+        We look forward to welcoming you to our team and wish you a successful 
+        and rewarding association with us.
+    </p>
+
+    <br/>
+
+    <p>
+        Warm regards,<br/>
+        <strong>HR Team</strong><br/>
+        Company HR Department
+    </p>
+
+    <hr style='margin-top:30px;' />
+
+    <p style='font-size:12px; color:#777;'>
+        This is a system-generated email. Please do not reply directly to this message.
+    </p>
+
+</body>
+</html>
+";
+
+                await _emailService.SendEmailWithAttachmentsAsync(
+                    dto.Email,
+                    "Appointment Letter – Offer of Employment",
+                    emailBody,
+                    new List<EmailAttachment>
+                    {
+                new EmailAttachment
+                {
+                    FileName = fileName!,
+                    FileBytes = fileBytes,
+                    ContentType = contentType!
+                }
+                    },
+                    isHtml: true
+                );
             }
-            catch (Exception ex)
-            {
-                return StatusCode(500, new { message = "Failed to fetch appointment letters", error = ex.Message });
-            }
+
+            return Ok(result);
         }
 
-        /// <summary>
-        /// Get appointment letter by ID
-        /// </summary>
+
         [HttpGet("{id}")]
-        public async Task<ActionResult<AppointmentLetterResponseDto>> GetById(int id)
-        {
-            try
+            public async Task<IActionResult> Get(int id)
             {
-                var letter = await _appointmentLetterService.GetAppointmentLetterByIdAsync(id);
-                if (letter == null)
-                    return NotFound(new { message = $"Appointment letter with Id {id} not found" });
+                var result = await _service.GetByIdAsync(id);
+                return result == null ? NotFound() : Ok(result);
+            }
 
-                return Ok(letter);
-            }
-            catch (UnauthorizedAccessException ex)
-            {
-                return Unauthorized(new { message = ex.Message });
-            }
-            catch (Exception ex)
-            {
-                return StatusCode(500, new { message = "Failed to fetch appointment letter", error = ex.Message });
-            }
-        }
+            [HttpGet("all")]
+            public async Task<IActionResult> GetAll()
+                => Ok(await _service.GetAllAsync());
 
-        /// <summary>
-        /// Create a new appointment letter with digital signature upload
-        /// </summary>
-        [HttpPost]
-        public async Task<ActionResult<AppointmentLetterResponseDto>> Create(
-      [FromForm] AppointmentLetterRequestDto request,
-      IFormFile signatureFile,
-      IFormFile? companyLogoFile)
-        {
-            try
-            {
-                if (!ModelState.IsValid)
-                    return BadRequest(ModelState);
 
-                var newLetter = await _appointmentLetterService.CreateAppointmentLetterAsync(
-                    request, signatureFile, companyLogoFile);
-
-                return CreatedAtAction(nameof(GetById), new { id = newLetter.AppointmentId }, newLetter);
-            }
-            catch (ArgumentException ex)
-            {
-                _logger.LogWarning(ex, "Validation error in create appointment letter.");
-                return BadRequest(new { message = ex.Message });
-            }
-            catch (UnauthorizedAccessException ex)
-            {
-                _logger.LogError(ex, "Unauthorized in create appointment letter");
-                return Unauthorized(new { message = ex.Message });
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Unhandled error in create appointment letter");
-                return StatusCode(500, new { message = "Failed to create appointment letter", error = ex.Message });
-            }
-        }
+            [HttpDelete("{id}")]
+            public async Task<IActionResult> Delete(int id)
+                => Ok(await _service.DeleteAsync(id));
+            
     }
 }

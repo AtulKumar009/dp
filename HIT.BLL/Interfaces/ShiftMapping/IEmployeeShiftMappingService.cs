@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
+using static HIT.BLL.Services.ShiftMapping.EmployeeShiftMappingService;
 
 namespace HIT.BLL.Interfaces.ShiftMapping
 {
@@ -14,5 +15,7 @@ namespace HIT.BLL.Interfaces.ShiftMapping
         Task<IEnumerable<EmployeeShiftMappingResponse>> GetByEmployeeAsync(int employeeId, DateTime? onDate = null);
         Task<IEnumerable<EmployeeShiftMappingResponse>> GetAllAsync();
         Task<bool> CanMarkAttendanceAsync(int employeeId);
+        Task<ShiftMappingImportResult> ImportShiftMappingsAsync(Stream fileStream);
+        Task<byte[]> ExportShiftMappingsAsync();
     }
 }

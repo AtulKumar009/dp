@@ -1,12 +1,17 @@
 ﻿using HIT.BLL.Interfaces;
 using HIT.BLL.Interfaces.EmployeeLeave;
+using HIT.BLL.Interfaces.Policy;
+using HIT.Common.DTOs.Employee;
 using HIT.Common.DTOs.EmployeeLeave;
 using HIT.Common.Helpers;
 using HIT.Common.Interfaces;
 using HIT.DAL.Exceptions;
+using HIT.DAL.Interfaces;
 using HIT.DAL.Interfaces.ApplyLeave;
 using HIT.DAL.Interfaces.Policy;
 using HIT.DAL.Models.ApplyLeave;
+using HIT.DAL.Models.Policy;
+using HIT.DAL.Repositories;
 using HIT.DAL.Repositories.Policy;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
@@ -22,7 +27,9 @@ namespace HIT.BLL.Services.EmployeeLeave
     public class EmployeeLeaveAllocationService : IEmployeeLeaveAllocationService
     {
         private readonly IEmployeeLeaveAllocationRepository _repository;
-        private readonly ILeaveTypeRepository leaveTypeRepository;
+        private readonly IEmployeeService _employeeService;
+        private readonly IEmployeeRepository _employeeRepository;
+        private readonly ILeaveTypeRepository _leaveTypeRepository;
         private readonly IAuthService _authService;
         private readonly ILogger<EmployeeLeaveAllocationService> _logger;
         private readonly IHttpContextAccessor _httpContextAccessor;
@@ -31,7 +38,10 @@ namespace HIT.BLL.Services.EmployeeLeave
         public EmployeeLeaveAllocationService(
             IEmployeeLeaveAllocationRepository repository,
             ILogger<EmployeeLeaveAllocationService> logger,
-            ILeaveTypeRepository neTypeRepository,
+            IEmployeeRepository employeeRepository,
+            IEmployeeService employeeService,
+            ILeaveTypeRepository leaveTypeRepository,
+            ILeaveTypeService leaveTypeService,
             IAuthService authService,
             ITokenHelper tokenHelper,
             IHttpContextAccessor httpContextAccessor)
@@ -39,7 +49,9 @@ namespace HIT.BLL.Services.EmployeeLeave
             _repository = repository;
             _authService = authService;
             _logger = logger;
-            leaveTypeRepository = neTypeRepository;
+            _employeeService = employeeService;
+            _employeeRepository = employeeRepository;
+            _leaveTypeRepository = leaveTypeRepository;
             _httpContextAccessor = httpContextAccessor;
             _tokenHelper = tokenHelper;
         }
@@ -279,7 +291,7 @@ namespace HIT.BLL.Services.EmployeeLeave
             int companyId = GetCurrentCompanyId();
 
             // Await the async method
-            var leaveType = await leaveTypeRepository.GetLeaveTypeByIdAsync(leaveTypeId, companyId);
+            var leaveType = await _leaveTypeRepository.GetLeaveTypeByIdAsync(leaveTypeId, companyId);
 
             return leaveType?.LeaveName ?? "Unknown";
         }
@@ -310,6 +322,7 @@ namespace HIT.BLL.Services.EmployeeLeave
         // ================= EXCEL IMPORT =================
         public async Task<List<EmployeeLeaveAllocationResponse>> ImportAllocationsFromExcelAsync(Stream fileStream)
         {
+            int companyId = GetCurrentCompanyId();
             if (fileStream == null)
                 throw new EmployeeLeaveAllocationException("Excel file is missing. Please upload a valid file.");
 
@@ -319,19 +332,39 @@ namespace HIT.BLL.Services.EmployeeLeave
             {
                 // 1️⃣ Read Excel rows as DTO
                 var dtoList = ExcelHelper.ImportFromExcel<EmployeeLeaveAllocationImportDto>(fileStream);
+                if (dtoList == null)
+                {
+                    _logger.LogError("Excel import returned NULL. Check column names.");
+                    throw new EmployeeLeaveAllocationException("Excel file could not be processed.");
+                }
+
+                if (dtoList.Count == 0)
+                {
+                    _logger.LogError("Excel import returned ZERO rows.");
+                    throw new EmployeeLeaveAllocationException("Excel file contains no data.");
+                }
 
                 _logger.LogInformation("Starting import of {Count} leave allocations from Excel.", dtoList.Count);
 
                 // 2️⃣ Get all employees and leave types for mapping
-                var employees = await _authService.GetAllEmployeeByCompanyIdAsync();
+                var employees = await _employeeRepository.GetAllByCompanyAsync(companyId);
+                if (employees == null || employees.Count == 0)
+                {
+                    _logger.LogError("No employees found for companyId " + companyId);
+                    throw new EmployeeLeaveAllocationException("Employees not found for this company.");
+                }
+
                 var employeeDict = employees
                     .Where(e => !string.IsNullOrWhiteSpace(e.EmployeeCode))
                     .ToDictionary(e => e.EmployeeCode.Trim(), e => e);
 
-                var leaveTypes = await leaveTypeRepository.GetAllAsync(GetCurrentCompanyId());
+                var leaveTypes = await _leaveTypeRepository.GetAllAsync(companyId);
                 var leaveTypeDict = leaveTypes
                     .Where(l => !string.IsNullOrWhiteSpace(l.LeaveName))
-                    .ToDictionary(l => l.LeaveName.Trim(), l => l.LeaveTypeId);
+                    .ToDictionary(
+                        l => l.LeaveName.Trim().ToUpper().Replace(" ", ""),
+                        l => l.LeaveTypeId
+                    );
 
                 int rowNumber = 1;
                 foreach (var dto in dtoList)
@@ -362,11 +395,50 @@ namespace HIT.BLL.Services.EmployeeLeave
                             continue;
                         }
 
-                        if (!leaveTypeDict.TryGetValue(leaveTypeName, out var leaveTypeId))
+                        // 🔹 Check dictionary first
+                        if (!leaveTypeDict.TryGetValue(leaveTypeName.ToUpper().Replace(" ", ""), out var leaveTypeId))
                         {
-                            _logger.LogWarning("Row {Row}: LeaveType '{LeaveTypeName}' not found, skipping.", rowNumber, leaveTypeName);
-                            rowNumber++;
-                            continue;
+                            // 🔹 Check DB to avoid duplicate creation
+                            var existingLeaveType = await _leaveTypeRepository.GetByNameAsync(leaveTypeName, companyId);
+                            if (existingLeaveType != null)
+                            {
+                                leaveTypeId = existingLeaveType.LeaveTypeId;
+                                leaveTypeDict.Add(leaveTypeName.ToUpper().Replace(" ", ""), leaveTypeId);
+                                _logger.LogInformation("Mapped existing LeaveType '{LeaveTypeName}' with ID {LeaveTypeId}", leaveTypeName, leaveTypeId);
+                            }
+                            else
+                            {
+                                _logger.LogInformation("LeaveType '{LeaveTypeName}' not found. Creating new leave type...", leaveTypeName);
+
+                                var newLeaveType = new LeaveTypeMaster
+                                {
+                                    LeaveName = leaveTypeName,
+                                    LeaveCode = leaveTypeName.Replace(" ", "").Substring(0, Math.Min(3, leaveTypeName.Length)).ToUpper(),
+                                    IsPaid = true,
+                                    IsCarryForwardAllowed = false,
+                                    MaxCarryForwardLimit = 0,
+                                    MaxLeavesPerYear = dto.TotalLeavesAllocated,
+                                    MinServiceMonthsRequired = 0,
+                                    AllowDuringNoticePeriod = true,
+                                    AllowOnHolidays = false,
+                                    AllowOnWeekends = false,
+                                    AllowHalfDay = true,
+                                    GenderSpecific = false,
+                                    ApplicableGender = null,
+                                    IsRoleRestricted = false,
+                                    CompanyId = companyId,
+                                    CreatedBy = GetCurrentUserId(),
+                                    CreatedOn = DateTime.UtcNow,
+                                    UpdatedBy = GetCurrentUserId(),
+                                    UpdatedOn = DateTime.UtcNow,
+                                    IsActive = true
+                                };
+
+                                var saved = await _leaveTypeRepository.SaveOrUpdateAndFetchAsync(newLeaveType);
+                                leaveTypeId = saved.LeaveTypeId;
+                                leaveTypeDict.Add(leaveTypeName.ToUpper().Replace(" ", ""), leaveTypeId);
+                                _logger.LogInformation("Created new LeaveType '{LeaveTypeName}' with ID {LeaveTypeId}", leaveTypeName, leaveTypeId);
+                            }
                         }
 
                         // 3️⃣ Map to actual allocation request

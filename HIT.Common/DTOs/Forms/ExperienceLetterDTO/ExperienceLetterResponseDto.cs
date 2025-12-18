@@ -1,43 +1,48 @@
 ﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace HIT.Common.DTOs.Forms.ExperienceLetterDTO
 {
-    public class ExperienceLetterResponseDto
+    public class ExperienceLetterResponseDTO
     {
         public int ExperienceLetterId { get; set; }
 
-        // Organization
-        public string OrganizationName { get; set; }
-        public string OrganizationAddress { get; set; }
+        // 👤 Employee Info
+        public int EmployeeId { get; set; }
 
-        // Employee
-        public string EmployeeName { get; set; }
-        public string FatherName { get; set; }
-        public string Designation { get; set; }
-        public string Department { get; set; }
-        public DateTime StartDate { get; set; }
-        public DateTime EndDate { get; set; }
+        public string EmployeeName { get; set; } = null!;
 
-        // Letter details
+        public string? Email { get; set; }
+
+        public string? FatherName { get; set; }
+
+        public string? Designation { get; set; }
+
+        public string? Department { get; set; }
+
+        // 📅 Employment Period
+        public DateTime DateOfJoining { get; set; }
+
+        public DateTime LastWorkingDay { get; set; }
+
+        // 📝 Letter Content
+        public string? Remarks { get; set; }
+
+        public string? ClosingRemarks { get; set; }
+
+        public string? FinalWish { get; set; }
+
         public DateTime IssueDate { get; set; }
-        public string Remark { get; set; }
-        public string ClosingRemark { get; set; }
-        public string FinalWish { get; set; }
+
+        // 📎 PDF
+        public string? PdfUrl { get; set; }
+
+        // 🏢 Tenant / Audit
         public int CompanyId { get; set; }
 
-        // Signature
-        public string AuthorizedPersonName { get; set; }
-        public string AuthorizedDesignation { get; set; }
-        public string DigitalSignatureUrl { get; set; }
-        public string CompanyLogoUrl { get; set; }
         public int CreatedBy { get; set; }
-        public DateTime CreatedOn { get; set; }
-        public int UpdatedBy { get; set; }
-        public DateTime UpdatedOn { get; set; }
-    }
 
+        public DateTime CreatedOn { get; set; }
+
+        public string? AuthorizedPersonName { get; set; }
+    }
 }

@@ -1,9 +1,11 @@
 ﻿using Dapper;
 using HIT.DAL.db;
 using HIT.DAL.Interfaces.Forms;
+using HIT.DAL.Models.Forms.ConfirmationLetterModel;
 using HIT.DAL.Models.Forms.IncrementLetterModel;
 using System;
 using System.Collections.Generic;
+using System.Data;
 using System.Linq;
 using System.Threading.Tasks;
 
@@ -11,87 +13,126 @@ namespace HIT.DAL.Repositories.Forms
 {
     public class IncrementLetterRepository : IIncrementLetterRepository
     {
-        public async Task<int> CreateIncrementLetterAsync(IncrementLetter incrementLetter)
+        private readonly IDbConnection _db;
+
+        public IncrementLetterRepository(IDbConnection db)
         {
-            try
-            {
-                using var connection = DbContextHelper.GetConnection();
-                var parameters = new DynamicParameters();
-
-                parameters.Add("@EmployeeId", incrementLetter.EmployeeId);
-                parameters.Add("@FullName", incrementLetter.FullName);
-                parameters.Add("@Designation", incrementLetter.Designation);
-                parameters.Add("@Department", incrementLetter.Department);
-                parameters.Add("@DateOfJoining", incrementLetter.DateOfJoining);
-                parameters.Add("@CurrentSalary", incrementLetter.CurrentSalary);
-                parameters.Add("@IncrementAmount", incrementLetter.IncrementAmount);
-                parameters.Add("@NewSalary", incrementLetter.NewSalary);
-                parameters.Add("@EffectiveFrom", incrementLetter.EffectiveFrom);
-                parameters.Add("@Reason", incrementLetter.Reason);
-                parameters.Add("@IssueDate", incrementLetter.IssueDate);
-                parameters.Add("@TermsAndConditions", incrementLetter.TermsAndConditions);
-                parameters.Add("@CreatedBy", incrementLetter.CreatedBy);     // Fixed casing
-                parameters.Add("@CreatedOn", incrementLetter.CreatedOn);     // Fixed casing
-                parameters.Add("@CompanyId", incrementLetter.companyId);     // Keep consistent with DB
-
-                string sql = @"
-                    INSERT INTO IncrementLetter
-                    (EmployeeId, FullName, Designation, Department, DateOfJoining,
-                     CurrentSalary, IncrementAmount, NewSalary, EffectiveFrom,
-                     Reason, IssueDate, TermsAndConditions, CreatedBy, CreatedOn, CompanyId)
-                    OUTPUT INSERTED.IncrementId
-                    VALUES
-                    (@EmployeeId, @FullName, @Designation, @Department, @DateOfJoining,
-                     @CurrentSalary, @IncrementAmount, @NewSalary, @EffectiveFrom,
-                     @Reason, @IssueDate, @TermsAndConditions, @CreatedBy, @CreatedOn, @CompanyId);
-                ";
-
-                return await connection.ExecuteScalarAsync<int>(sql, parameters);
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine("[ERROR] CreateIncrementLetterAsync failed: " + ex.Message);
-                throw;
-            }
+            _db = db;
         }
 
-        public async Task<List<IncrementLetter>> GetAllIncrementLetters(int companyId)
+        // ✅ CREATE Increment Letter
+        public async Task<IncrementLetter> AddAsync(
+            IncrementLetter entity,
+            IDbTransaction? transaction = null)
         {
-            try
-            {
-                using var connection = DbContextHelper.GetConnection();
-                string sql = @"
-                    SELECT * FROM IncrementLetter
-                    WHERE CompanyId = @CompanyId
-                    ORDER BY IssueDate DESC
-                ";
-                var result = await connection.QueryAsync<IncrementLetter>(sql, new { CompanyId = companyId });
-                return result.ToList();
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine("[ERROR] GetAllIncrementLetters failed: " + ex.Message);
-                throw;
-            }
+            const string sql = @"
+INSERT INTO IncrementLetter
+(
+    EmployeeId,
+    EmployeeName,
+    Email,
+    Designation,
+    Department,
+    CurrentSalary,
+    IncrementAmount,
+    NewSalary,
+    EffectiveFrom,
+    IssueDate,
+    Reason,
+    TermsAndConditions,
+    PdfUrl,
+    CompanyId,
+    CreatedBy,
+    CreatedOn
+)
+VALUES
+(
+    @EmployeeId,
+    @EmployeeName,
+    @Email,
+    @Designation,
+    @Department,
+    @CurrentSalary,
+    @IncrementAmount,
+    @NewSalary,
+    @EffectiveFrom,
+    @IssueDate,
+    @Reason,
+    @TermsAndConditions,
+    @PdfUrl,
+    @CompanyId,
+    @CreatedBy,
+    @CreatedOn
+);
+
+SELECT CAST(SCOPE_IDENTITY() AS INT);
+";
+
+            entity.IncrementId = await _db.ExecuteScalarAsync<int>(
+                sql, entity, transaction);
+
+            return entity;
         }
 
-        public async Task<IncrementLetter?> GetIncrementLetterById(int incrementId, int companyId)
+        // ✅ GET BY ID (with Salary Components)
+        public async Task<IncrementLetter?> GetByIdAsync(int id, int companyId)
         {
-            try
-            {
-                using var connection = DbContextHelper.GetConnection();
-                string sql = @"
-                    SELECT * FROM IncrementLetter
-                    WHERE IncrementId = @IncrementId AND CompanyId = @CompanyId
-                ";
-                return await connection.QueryFirstOrDefaultAsync<IncrementLetter>(
-                    sql, new { IncrementId = incrementId, CompanyId = companyId });
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine("[ERROR] GetIncrementLetterById failed: " + ex.Message);
-                throw;
-            }
+            const string sql = @"
+SELECT *
+FROM IncrementLetter
+WHERE IncrementId = @IncrementId
+  AND CompanyId = @CompanyId;
+";
+
+            var increment = await _db.QueryFirstOrDefaultAsync<IncrementLetter>(
+                sql,
+                new { IncrementId = id, CompanyId = companyId });
+
+            if (increment == null)
+                return null;
+
+
+            return increment;
+        }
+
+        // ✅ GET ALL (with Salary Components)
+        public async Task<List<IncrementLetter>> GetAllAsync(int companyId)
+        {
+            const string sql = @"
+SELECT *
+FROM IncrementLetter
+WHERE CompanyId = @CompanyId;
+";
+
+            var letters = (await _db.QueryAsync<IncrementLetter>(
+                sql,
+                new { CompanyId = companyId }))
+                .AsList();
+
+            if (!letters.Any())
+                return letters;
+
+            return letters;
+        }
+
+        // ✅ DELETE Appointment Letter (CASCADE handles salary)
+        public async Task<bool> DeleteAsync(
+            int id,
+            int companyId,
+            IDbTransaction? transaction = null)
+        {
+            const string sql = @"
+DELETE FROM IncrementLetter
+WHERE IncrementId = @IncrementId
+  AND CompanyId = @CompanyId;
+";
+
+            var rows = await _db.ExecuteAsync(
+                sql,
+                new { IncrementId = id, CompanyId = companyId },
+                transaction);
+
+            return rows > 0;
         }
     }
 }

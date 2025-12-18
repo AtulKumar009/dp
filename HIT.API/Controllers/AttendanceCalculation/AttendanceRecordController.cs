@@ -1,5 +1,6 @@
 ﻿using HIT.BLL.Interfaces.AttendanceCalculation;
 using HIT.Common.DTOs.AttendanceCalculation;
+using HIT.Common.DTOs.Policy.AttendancePolicy;
 using Microsoft.AspNetCore.Mvc;
 using System;
 using System.Linq;
@@ -47,6 +48,7 @@ namespace HIT.API.Controllers.AttendanceCalculation
                 });
             }
         }
+       
 
         /// <summary>
         /// Get attendance record by ID
@@ -102,8 +104,6 @@ namespace HIT.API.Controllers.AttendanceCalculation
                 return StatusCode(500, new { StatusCode = 500, Message = "Failed to fetch attendance records", Error = ex.Message, Data = (object)null });
             }
         }
-
-        /// <summary>
         /// Generate monthly attendance for an employee
         /// </summary>
         [HttpPost("generateMonthlyAttendance")]
@@ -157,5 +157,7 @@ namespace HIT.API.Controllers.AttendanceCalculation
                 });
             }
         }
+
+
     }
 }

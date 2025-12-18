@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
+using static HIT.BLL.Services.SalaryCalculation.EmployeeSalaryService;
 
 namespace HIT.BLL.Interfaces.SalaryCalculation
 {
@@ -19,7 +20,7 @@ namespace HIT.BLL.Interfaces.SalaryCalculation
 
         Task<List<EmployeeSalaryResponse>> GetAllEmployeeSalariesAsync();
         Task<int> BulkInsertOrUpdateAsync(IEnumerable<EmployeeSalaryRequest> salaries);
-        Task<int> ImportEmployeeSalariesFromExcelAsync(IFormFile file);
+        Task<SalaryImportResult> ImportEmployeeSalariesFromExcelAsync(IFormFile file);
         Task<byte[]> ExportEmployeeSalariesToExcelAsync();
         Task<int> BulkInsertOrUpdateSystemAsync(IEnumerable<EmployeeSalarySystemRequest> salaries);
         Task<bool> UpdateSalaryByEmployeeIdAsync(EmployeeSalaryPartialUpdateRequest updateRequest);

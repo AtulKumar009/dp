@@ -329,6 +329,7 @@ namespace HIT.DAL.Repositories.Subscription.SubscriptionRepo
                 throw;
             }
         }
+       
         // ===== PRIVATE HELPER: Get ModuleIds from Plan =====
         private async Task<List<int>> GetActiveModuleIdsForPlanAsync(IDbConnection conn, int planId)
         {

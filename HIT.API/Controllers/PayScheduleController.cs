@@ -12,11 +12,19 @@ namespace HIT.API.Controllers
     {
         private readonly IPayScheduleService _service;
         private readonly IPayScheduleImportExportService _importExportService;
+        private readonly ILogger<PayScheduleController> _logger;
 
-        public PayScheduleController(IPayScheduleService service, IPayScheduleImportExportService importExportService)
+
+        public PayScheduleController(
+            IPayScheduleService service, 
+            IPayScheduleImportExportService importExportService
+            
+            ,
+            ILogger<PayScheduleController> logger)
         {
             _service = service;
             _importExportService = importExportService; // ✅ correctly assign to the class field
+            _logger = logger;
         }
 
         [HttpPost("create")]
@@ -65,54 +73,66 @@ namespace HIT.API.Controllers
         public async Task<IActionResult> ImportFromExcel(IFormFile file)
         {
             if (file == null || file.Length == 0)
-                return BadRequest("File is empty.");
+            {
+                return BadRequest(new
+                {
+                    Code = 400,
+                    Message = "File is empty or missing."
+                });
+            }
 
-            Console.WriteLine("📥 Import started: " + file.FileName);
-
-            List<PaySchedule> importedData;
             try
             {
-                using var stream = file.OpenReadStream();
+                _logger.LogInformation("📥 PaySchedule import started. File: {FileName}", file.FileName);
 
-                // Debug: peek into the first few bytes of the file
-                byte[] buffer = new byte[Math.Min(256, file.Length)];
-                await stream.ReadAsync(buffer, 0, buffer.Length);
-                Console.WriteLine($"File preview (first {buffer.Length} bytes): {BitConverter.ToString(buffer)}");
+                int importedCount = await _service.ImportFromExcelAsync(file);
 
-                // Reset stream position before passing to service
-                stream.Position = 0;
+                _logger.LogInformation("✅ PaySchedule import completed. Total imported: {Count}", importedCount);
 
-                importedData = await _importExportService.ImportAsync(stream);
-
-                // Debug: print each row imported
-                for (int i = 0; i < importedData.Count; i++)
+                return Ok(new
                 {
-                    var item = importedData[i];
-                    Console.WriteLine($"Row {i + 1}:");
-                    foreach (var prop in item.GetType().GetProperties())
-                    {
-                        Console.WriteLine($"  {prop.Name}: '{prop.GetValue(item)}'");
-                    }
-                }
+                    Code = 200,
+                    Message = "Pay Schedules imported successfully.",
+                    Count = importedCount
+                });
             }
             catch (Exception ex)
             {
-                Console.WriteLine("❌ Import failed: " + ex);
-                throw;
+                _logger.LogError(ex, "❌ Error during PaySchedule import.");
+
+                return StatusCode(StatusCodes.Status500InternalServerError, new
+                {
+                    Code = 500,
+                    Message = "Bruh… import failed. Something cooked itself.",
+                    Error = ex.Message
+                });
             }
-
-            Console.WriteLine($"✅ Total rows imported: {importedData.Count}");
-
-            return Ok(new { Message = "Pay Schedules imported", Count = importedData.Count });
         }
 
         [HttpGet("export")]
         public async Task<IActionResult> ExportToExcel()
         {
-            var fileBytes = await _importExportService.ExportAsync();
-            var fileName = $"PaySchedules_{DateTime.UtcNow:yyyyMMdd_HHmmss}.xlsx";
+            try
+            {
+                var fileBytes = await _service.ExportToExcelAsync();
+                var fileName = $"PaySchedules_{DateTime.UtcNow:yyyyMMdd_HHmmss}.xlsx";
 
-            return File(fileBytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", fileName);
+                return File(fileBytes,
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    fileName);
+            }
+            catch (Exception ex)
+            {
+                // Log it — because silent failures are worse than Monday mornings
+
+                return StatusCode(StatusCodes.Status500InternalServerError, new
+                {
+                    Code = 500,
+                    Message = "Bruh… export failed. Something snapped in the matrix.",
+                    Error = ex.Message
+                });
+            }
         }
+
     }
 }

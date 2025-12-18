@@ -1,4 +1,5 @@
-﻿using HIT.Common.DTOs.Forms.IncrementLetterDTO;
+﻿using HIT.Common.DTOs.Forms;
+using HIT.Common.DTOs.Forms.IncrementLetterDTO;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -10,14 +11,13 @@ namespace HIT.BLL.Interfaces.Forms
 {
     public interface IIncrementLetterService
     {
-        // Create a new increment letter
-        Task<IncrementLetterResponseDTO> CreateIncrementLetterAsync(IncrementLetterRequestDTO request);
+        Task<IncrementLetterResponseDTO> CreateAsync(
+              IncrementLetterRequestDTO dto,
+              string? pdfUrl);
 
-        // Get a single increment letter by ID
-        Task<IncrementLetterResponseDTO?> GetIncrementLetterByIdAsync(int incrementId);
-
-        // Get all increment letters for the current company
-        Task<List<IncrementLetterResponseDTO>> GetAllIncrementLettersAsync();
+        Task<IncrementLetterResponseDTO?> GetByIdAsync(int id);
+        Task<List<IncrementLetterResponseDTO>> GetAllAsync();
+        Task<bool> DeleteAsync(int id);
     }
 
 }

@@ -1,5 +1,6 @@
 ﻿using HIT.BLL.Interfaces.Attendance;
 using HIT.Common.DTOs.Attendance;
+using HIT.Common.Exceptions;
 using HIT.Common.Helpers;
 using Microsoft.AspNetCore.Mvc;
 using System;
@@ -30,6 +31,16 @@ namespace HIT.API.Controllers
         [HttpPost("create")]
         public async Task<IActionResult> Create([FromBody] AttendanceWithLocationRequest request)
         {
+            // Validate request payload
+            if (request == null || request.Attendance == null)
+            {
+                return BadRequest(new
+                {
+                    StatusCode = 400,
+                    Message = "Request payload is invalid or missing attendance data."
+                });
+            }
+
             try
             {
                 var attendance = await _attendanceService.CreateAttendanceAsync(
@@ -47,15 +58,47 @@ namespace HIT.API.Controllers
                     request.DeviceInfo,
                     request.IPAddress,
                     request.CapturedAt,
-                    request.Remarks);
+                    request.Remarks
+                );
 
-                return Ok(attendance);
+                // Case: attendance not created (no data returned)
+                if (attendance == null)
+                {
+                    return StatusCode(204, new
+                    {
+                        StatusCode = 204,
+                        Message = "Attendance could not be created. No data available."
+                    });
+                }
+
+                // Case: success
+                return Ok(new
+                {
+                    StatusCode = 200,
+                    Message = "Attendance marked successfully.",
+                    Data = attendance
+                });
+            }
+            catch (UserFriendlyException ex)
+            {
+                // Exact status code and message from service
+                return StatusCode(ex.StatusCode, new
+                {
+                    StatusCode = ex.StatusCode,
+                    Message = ex.Message
+                });
             }
             catch (Exception ex)
             {
-                return BadRequest(new { Message = ex.Message });
+                // Unexpected server error
+                return StatusCode(500, new
+                {
+                    StatusCode = 500,
+                    Message = "Something went wrong while marking attendance. Please try again."
+                });
             }
         }
+
 
         [HttpPut("update")]
         public async Task<IActionResult> Update([FromBody] UpdateAttendanceRequest request)
@@ -207,7 +250,115 @@ namespace HIT.API.Controllers
             });
         }
 
+        [HttpPost("monthly-summary/save")]
+        public async Task<IActionResult> SaveMonthlySummary([FromBody] MonthlyAttendanceSummaryRequest request)
+        {
+            try
+            {
+                var result = await _attendanceService.SaveMonthlySummaryAsync(request);
+                return Ok(new
+                {
+                    StatusCode = 200,
+                    Message = "Monthly summary saved successfully.",
+                    Data = result
+                });
+            }
+            catch (UserFriendlyException ex)
+            {
+                return StatusCode(ex.StatusCode, new { ex.Message });
+            }
+            catch
+            {
+                return StatusCode(500, new { Message = "Failed to save summary." });
+            }
+        }
 
+        [HttpGet]
+        public async Task<IActionResult> GetAllMonthlySummary()
+        {
+            try
+            {
+                var summaries = await _attendanceService.GetAllMonthlyAttendanceSummariesAsync();
+                return Ok(summaries);
+            }
+            catch (UserFriendlyException ex)
+            {
+                return BadRequest(new { Message = ex.Message });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { Message = "Failed to retrieve monthly summaries.", Details = ex.Message });
+            }
+        }
+
+        [HttpGet("monthly-summary/export-summary")]
+        public async Task<IActionResult> ExportMonthlySummary()
+        {
+            try
+            {
+                var fileBytes = await _attendanceService.ExportMonthlySummaryToExcelAsync();
+                var fileName = $"Monthly_Summary_{DateTime.UtcNow:yyyyMMddHHmmss}.xlsx";
+
+                return File(fileBytes,
+                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                            fileName);
+            }
+            catch (UserFriendlyException ex)
+            {
+                return BadRequest(new { Message = ex.Message });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new
+                {
+                    Message = "Failed to export monthly summary.",
+                    Details = ex.Message
+                });
+            }
+        }
+
+        public class MonthlySummaryImportRequest
+        {
+            public IFormFile File { get; set; }
+        }
+        [HttpPost("monthly-summary/import-summary")]
+        [Consumes("multipart/form-data")]
+        public async Task<IActionResult> ImportMonthlySummary([FromForm] MonthlySummaryImportRequest request)
+        {
+            if (request.File == null || request.File.Length == 0)
+                return BadRequest(new { Message = "No file uploaded." });
+
+            try
+            {
+                using var stream = request.File.OpenReadStream();
+
+                // Call the updated service method
+                var result = await _attendanceService.ImportMonthlySummaryFromExcelAsync(stream);
+
+                return Ok(new
+                {
+                    Message = $"Monthly summary import completed. Records processed: {result.ProcessedCount}",
+                    Errors = result.Errors // List of row-level errors
+                });
+            }
+            catch (UserFriendlyException ex)
+            {
+                // Known exception (e.g., empty file or invalid format)
+                return BadRequest(new
+                {
+                    Message = ex.Message
+                });
+            }
+            catch (Exception ex)
+            {
+                // Unknown/unexpected errors
+                return StatusCode(500, new
+                {
+                    Message = "An unexpected error occurred while importing monthly summary.",
+                    Details = ex.Message
+                });
+            }
+        }
 
 
 

@@ -20,5 +20,7 @@ namespace HIT.BLL.Interfaces.Policy.AttendancePolicy
 
       
            Task<EmployeePolicyMappingListResponseDto> GetPoliciesByEmployeeAsync(int employeeId);
+        Task<byte[]> ExportEmployeePoliciesAsync();
+        Task<EmployeePolicyImportSummary> ImportEmployeePolicyAsync(Stream fileStream);
     }
 }

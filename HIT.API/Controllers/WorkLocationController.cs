@@ -48,11 +48,11 @@ namespace HIT.API.Controllers
         public async Task<IActionResult> GetAll()
         {
             int companyId = _service.GetCurrentCompanyId();
-            var list = await _service.GetAllAsync(companyId);
+            var list = await _service.GetAllAsync();
             return Ok(list);
         }
 
-        [HttpPut("WorkLocation/{id}")]
+        [HttpPut("{id}")]
         public async Task<IActionResult> Update(int id, [FromBody] WorkLocationRequest request)
         {
             if (!ModelState.IsValid)

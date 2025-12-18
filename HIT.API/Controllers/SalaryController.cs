@@ -1,8 +1,10 @@
 ﻿using HIT.BLL.Interfaces.Salary;
 using HIT.Common.DTOs.Salary;
+using HIT.Common.DTOs.SalaryCalculation;
 using HIT.Common.Helpers;
 using HIT.DAL.Models;
 using Microsoft.AspNetCore.Mvc;
+using System.IdentityModel.Tokens.Jwt;
 
 namespace HIT.API.Controllers
 {
@@ -208,5 +210,6 @@ namespace HIT.API.Controllers
                 return StatusCode(500, new { message = "Error retrieving employee salaries", error = ex.Message });
             }
         }
+       
     }
 }

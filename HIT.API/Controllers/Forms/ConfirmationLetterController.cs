@@ -1,5 +1,9 @@
 ﻿using HIT.BLL.DTOs.Forms;
+using HIT.BLL.Interfaces;
 using HIT.BLL.Interfaces.Forms;
+using HIT.Common.DTOs.Forms;
+using HIT.Common.Interfaces;
+using HIT.Common.Model;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using System.Collections.Generic;
@@ -9,45 +13,131 @@ namespace HIT.API.Controllers.Forms
 {
     [Route("api/[controller]")]
     [ApiController]
-    [Authorize] // Requires JWT authentication
+    [Authorize] 
     public class ConfirmationLetterController : ControllerBase
     {
-        private readonly IConfirmationLetterService _confirmationLetterService;
+        private readonly IConfirmationLetterService _service;
+        private readonly ICloudinaryService _cloudinary;
+        private readonly IEmailService _emailService;
 
-        public ConfirmationLetterController(IConfirmationLetterService confirmationLetterService)
+        public ConfirmationLetterController(
+    IConfirmationLetterService service,
+    ICloudinaryService cloudinary,
+    IEmailService emailService)
         {
-            _confirmationLetterService = confirmationLetterService;
+            _service = service;
+            _cloudinary = cloudinary;
+            _emailService = emailService;
         }
 
-        // 🔹 Create a new confirmation letter
-        [HttpPost]
-        public async Task<IActionResult> Create([FromBody] ConfirmationLetterRequest request)
+        [HttpPost("create")]
+        public async Task<IActionResult> Create([FromForm] ConfirmationLetterRequest dto)
         {
-            if (!ModelState.IsValid)
-                return BadRequest(ModelState);
+            string? pdfUrl = null;
+            byte[]? fileBytes = null;
+            string? fileName = null;
+            string? contentType = null;
 
-            var response = await _confirmationLetterService.CreateConfirmationLetterAsync(request);
+            // 📄 Upload PDF (if provided)
+            if (dto.File != null)
+            {
+                using var ms = new MemoryStream();
+                await dto.File.CopyToAsync(ms);
 
-            return Ok(new { ConfirmationId = response.ConfirmationId });
+                fileBytes = ms.ToArray();
+                fileName = dto.File.FileName;
+                contentType = dto.File.ContentType;
+
+                using var stream = new MemoryStream(fileBytes);
+                pdfUrl = await _cloudinary.UploadFileAsync(
+                    stream,
+                    fileName,
+                    "confirmation-letters"
+                );
+            }
+
+            // 🧾 Save Confirmation Letter
+            var result = await _service.CreateAsync(dto, pdfUrl);
+
+            // 📧 Send Confirmation Email with Attachment
+            if (!string.IsNullOrWhiteSpace(dto.Email) && fileBytes != null)
+            {
+                var emailBody = $@"
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset='UTF-8'>
+</head>
+<body style='font-family: Arial, Helvetica, sans-serif; color:#333; line-height:1.6;'>
+    <p>Dear <strong>{dto.EmployeeName}</strong>,</p>
+
+    <p>
+        We are pleased to inform you that your employment with our organization
+        has been successfully confirmed.
+    </p>
+
+    <p>
+        Please find attached your <strong>Confirmation Letter</strong> for your records.
+        We appreciate your dedication and contributions to the organization.
+    </p>
+
+    <p>
+        If you have any questions or require further assistance, 
+        please feel free to contact the HR department.
+    </p>
+
+    <br/>
+
+    <p>
+        Warm regards,<br/>
+        <strong>HR Team</strong><br/>
+        Company HR Department
+    </p>
+
+    <hr style='margin-top:30px;' />
+
+    <p style='font-size:12px; color:#777;'>
+        This is a system-generated email. Please do not reply to this message.
+    </p>
+</body>
+</html>
+";
+
+                await _emailService.SendEmailWithAttachmentsAsync(
+                    dto.Email,
+                    "Employment Confirmation Letter",
+                    emailBody,
+                    new List<EmailAttachment>
+                    {
+                new EmailAttachment
+                {
+                    FileName = fileName!,
+                    FileBytes = fileBytes,
+                    ContentType = contentType!
+                }
+                    },
+                    isHtml: true
+                );
+            }
+
+            return Ok(result);
         }
 
-        // 🔹 Get confirmation letter by ID
+
         [HttpGet("{id}")]
-        public async Task<IActionResult> GetById(int id)
+        public async Task<IActionResult> Get(int id)
         {
-            var letter = await _confirmationLetterService.GetConfirmationLetterByIdAsync(id);
-            if (letter == null)
-                return NotFound();
-
-            return Ok(letter);
+            var result = await _service.GetByIdAsync(id);
+            return result == null ? NotFound() : Ok(result);
         }
 
-        // 🔹 Get all confirmation letters for current company
-        [HttpGet]
+        [HttpGet("all")]
         public async Task<IActionResult> GetAll()
-        {
-            var letters = await _confirmationLetterService.GetAllConfirmationLettersAsync();
-            return Ok(letters);
-        }
+            => Ok(await _service.GetAllAsync());
+
+
+        [HttpDelete("{id}")]
+        public async Task<IActionResult> Delete(int id)
+            => Ok(await _service.DeleteAsync(id));
     }
 }

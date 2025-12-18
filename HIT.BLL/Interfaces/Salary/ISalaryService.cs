@@ -1,4 +1,5 @@
 ﻿using HIT.Common.DTOs.Salary;
+using HIT.Common.DTOs.SalaryCalculation;
 using HIT.DAL.Models;
 using System;
 using System.Collections.Generic;
@@ -27,6 +28,10 @@ namespace HIT.BLL.Interfaces.Salary
        
         Task BulkInsertOrUpdateSalariesByCodeAsync(IEnumerable<SalaryEntity> salaries);
         Task<decimal> GetBasicSalaryForEmployeeAsync(int employeeId, int year, int month);
+      //  Task<SalaryDetailsResponseDto> ProcessSalaryForEmployeeAsync(int employeeId, int month, int year);
+
+       
+
 
 
 

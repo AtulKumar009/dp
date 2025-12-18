@@ -13,7 +13,7 @@ namespace HIT.DAL.Interfaces.Policy.Compliance
 
         Task<(int Id , string Status)> UpdatePaymentAdjustmentAsync(PaymentAdjustmentMaster model);
 
-        Task<IEnumerable<PaymentAdjustmentMaster>> GetAllPaymentAdjustmentAsync();
-        Task<PaymentAdjustmentMaster> GetPaymentAdjustmentByIdAsync(int id);
+        Task<IEnumerable<PaymentAdjustmentMaster>> GetAllPaymentAdjustmentAsync(int companyId);
+        Task<PaymentAdjustmentMaster> GetPaymentAdjustmentByIdAsync(int id, int companyId);
     }
 }

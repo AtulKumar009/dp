@@ -1,23 +1,42 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
+﻿using Microsoft.AspNetCore.Http;
+using System;
+using System.ComponentModel.DataAnnotations;
 
 namespace HIT.Common.DTOs.Forms.IncrementLetterDTO
 {
     public class IncrementLetterRequestDTO
     {
+        [Required]
         public int EmployeeId { get; set; }
-        public string FullName { get; set; }
-        public string Designation { get; set; }
-        public string Department { get; set; }
-        public DateTime DateOfJoining { get; set; }
-        public decimal CurrentSalary { get; set; }        // Old salary
-        public decimal IncrementAmount { get; set; }      // Amount of increment
-        public DateTime EffectiveFrom { get; set; }       // When new salary applies
-        public string Reason { get; set; }                // Optional reason
-        public DateTime IssueDate { get; set; }           // Letter issue date
-        public string TermsAndConditions { get; set; }
+
+        [Required, MaxLength(200)]
+        public string EmployeeName { get; set; } = null!;
+
+        [Required, MaxLength(200)]
+        public string Email { get; set; }
+
+        [MaxLength(100)]
+        public string? Designation { get; set; }
+
+        [MaxLength(100)]
+        public string? Department { get; set; }
+
+        [Required]
+        public decimal CurrentSalary { get; set; }
+
+        [Required]
+        public decimal IncrementAmount { get; set; }
+
+        [Required]
+        public DateTime EffectiveFrom { get; set; }
+
+        public DateTime IssueDate { get; set; } = DateTime.UtcNow;
+
+        public string? Reason { get; set; }
+
+        public string? TermsAndConditions { get; set; }
+
+        // 📎 PDF File
+        public IFormFile? File { get; set; }
     }
 }

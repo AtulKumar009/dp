@@ -19,6 +19,8 @@ namespace HIT.Common.DTOs.Salary
         public decimal HRA { get; set; }
         public decimal ConveyanceAllowance { get; set; }
         public decimal FixedAllowance { get; set; }
+        public int CompanyId { get; set; }
+
         public decimal Bonus { get; set; }
         public decimal Arrears { get; set; }
         public decimal OvertimeHours { get; set; }

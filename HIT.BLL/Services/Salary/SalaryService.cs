@@ -1,11 +1,17 @@
-﻿using HIT.BLL.Interfaces.Salary;
+﻿using HIT.BLL.Interfaces.ApprovalMaster;
+using HIT.BLL.Interfaces.Salary;
+using HIT.BLL.Interfaces.StatusMaster;
+using HIT.BLL.Services.SalaryCalculation;
 using HIT.Common.DTOs.Salary;
+using HIT.Common.DTOs.SalaryCalculation;
+using HIT.Common.DTOs.StatusMaster;
 using HIT.Common.Helpers;
 using HIT.Common.Interfaces;
 using HIT.DAL.Interfaces;
 using HIT.DAL.Interfaces.Salary;
 using HIT.DAL.Models;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -19,18 +25,33 @@ namespace HIT.BLL.Services.Salary
         private readonly ISalaryRepository _salaryRepository;
         private readonly IEmployeeRepository _employeeRepository;
         private readonly IOrgComponentConfigRepository _configRepo;
-
+        private readonly ILogger<SalaryService> _logger;
         private readonly IHttpContextAccessor _httpContextAccessor;
         private readonly ITokenHelper _tokenHelper;
+        private readonly IStatusMasterService _statusMasterService;
 
-        public SalaryService(ISalaryRepository salaryRepository, IHttpContextAccessor httpContextAccessor, ITokenHelper tokenHelper, IEmployeeRepository employeeRepository, IOrgComponentConfigRepository configRepo)
+
+
+        public SalaryService(
+            ISalaryRepository salaryRepository,
+            IHttpContextAccessor httpContextAccessor,
+            ILogger<SalaryService> logger,
+            IStatusMasterService statusMasterService,
+            ITokenHelper tokenHelper,
+            IEmployeeRepository employeeRepository, 
+            IOrgComponentConfigRepository configRepo)
         {
             _salaryRepository = salaryRepository;
             _employeeRepository = employeeRepository;
             _configRepo = configRepo;
+            _statusMasterService = statusMasterService;
+            _logger = logger;
             _httpContextAccessor = httpContextAccessor;
             _tokenHelper = tokenHelper;
         }
+       
+
+       
 
         public async Task<SalaryDetailsResponseDto> CreateSalaryAsync(SalaryDetailsRequestDto request)
         {
@@ -80,7 +101,7 @@ namespace HIT.BLL.Services.Salary
                 }
 
                 // Use OrgId if available, otherwise fallback to CompanyId
-                int orgId = employee.OrgId;
+                int orgId = employee.CompanyId;
                 Console.WriteLine($"[DEBUG] Employee found: {employee.FullName}, OrgId={orgId}, CompanyId={companyId}");
 
                 // Fetch enabled components

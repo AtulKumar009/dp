@@ -304,9 +304,17 @@ namespace HIT.BLL.Services.AdvancePay
             }
 
             // ✅ 4. Check Existing Pending Advances
+            // 1️⃣ First, get the rejected status ID dynamically
+            int rejectedStatusId = await GetStatusIdAsync(companyId, "Rejected");
+
+            // 2️⃣ Then, filter out rejected advances when checking pending ones
             var existingAdvances = await _advancePaymentRepository.GetAllByEmployeeAsync(request.EmployeeId, companyId);
+
             var pendingAdvances = existingAdvances
-                .Where(a => a.IsActive && !a.IsFullyRepaid && a.BalanceAmount > 0)
+                .Where(a => a.IsActive
+                            && !a.IsFullyRepaid
+                            && a.BalanceAmount > 0
+                            && a.StatusId != rejectedStatusId) // ignore rejected advances
                 .ToList();
 
             if (pendingAdvances.Any())

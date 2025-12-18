@@ -1,11 +1,15 @@
 ﻿using HIT.BLL.DTOs.Forms;
 using HIT.BLL.Interfaces.Forms;
+using HIT.Common.DTOs.Forms.OfferLetterDTO;
 using HIT.Common.Interfaces;
 using HIT.DAL.Interfaces.Forms;
+using HIT.DAL.Models.Forms;
 using HIT.DAL.Models.Forms.ConfirmationLetterModel;
+using iTextSharp.text.pdf;
 using Microsoft.AspNetCore.Http;
 using System;
 using System.Collections.Generic;
+using System.Data;
 using System.Linq;
 using System.Security.Claims;
 using System.Threading.Tasks;
@@ -14,153 +18,160 @@ namespace HIT.BLL.Services.Forms
 {
     public class ConfirmationLetterService : IConfirmationLetterService
     {
-        private readonly IConfirmationLetterRepository _confirmationLetterRepository;
+        private readonly IConfirmationLetterRepository _repo;
+        private readonly IDbConnection _db;
         private readonly IHttpContextAccessor _httpContextAccessor;
         private readonly ITokenHelper _tokenHelper;
+        private readonly ILetterMasterService _letterMasterService;
 
         public ConfirmationLetterService(
-            IConfirmationLetterRepository confirmationLetterRepository,
+            IConfirmationLetterRepository repo,
+            IDbConnection db,
             IHttpContextAccessor httpContextAccessor,
-            ITokenHelper tokenHelper
-        )
+            ITokenHelper tokenHelper,
+            ILetterMasterService letterMasterService)
         {
-            _confirmationLetterRepository = confirmationLetterRepository;
+            _repo = repo;
+            _db = db;
             _httpContextAccessor = httpContextAccessor;
             _tokenHelper = tokenHelper;
+            _letterMasterService = letterMasterService;
         }
 
-        // 🔹 Extract CompanyId from JWT token
-        private int GetCurrentCompanyId()
-        {
-            var companyId = _tokenHelper.GetCompanyIdFromHttpContext(_httpContextAccessor.HttpContext);
-            if (!companyId.HasValue)
-                throw new UnauthorizedAccessException("Company context missing");
-            return companyId.Value;
-        }
-
-        // 🔹 Extract UserId from JWT token (for CreatedBy)
         private int GetCurrentUserId()
         {
             var userIdClaim = _httpContextAccessor.HttpContext?.User?
-                .Claims.FirstOrDefault(c => c.Type == ClaimTypes.NameIdentifier)?.Value;
+                .FindFirst(ClaimTypes.NameIdentifier)?.Value;
 
-            if (string.IsNullOrEmpty(userIdClaim) || !int.TryParse(userIdClaim, out int userId))
-                throw new UnauthorizedAccessException("User ID not found in token or invalid.");
+            if (!int.TryParse(userIdClaim, out int userId))
+                throw new UnauthorizedAccessException("Invalid UserId");
 
             return userId;
         }
 
-        // 🔹 Create Confirmation Letter
-        public async Task<ConfirmationLetterResponse> CreateConfirmationLetterAsync(ConfirmationLetterRequest request)
+        private int GetCurrentCompanyId()
         {
-            if (request == null)
-                throw new ArgumentNullException(nameof(request));
+            var companyId = _tokenHelper.GetCompanyIdFromHttpContext(_httpContextAccessor.HttpContext);
+            if (!companyId.HasValue)
+                throw new UnauthorizedAccessException("CompanyId missing from token");
 
+            return companyId.Value;
+        }
+
+        public async Task<ConfirmationLetterResponse> CreateAsync(ConfirmationLetterRequest dto, string? pdfUrl)
+        {
+            int companyId = GetCurrentCompanyId();
+            int userId = GetCurrentUserId();
+
+            var entity = new ConfirmationLetter
+            {
+                EmployeeId = dto.EmployeeId,
+                EmployeeName = dto.EmployeeName,
+                Email = dto.Email,
+                Designation = dto.Designation,
+                DateOfJoining = dto.DateOfJoining ,
+                ConfirmationDate = dto.ConfirmationDate,
+                EmploymentType = dto.EmploymentType,
+                Remarks = dto.Remarks,
+                AuthorizedBy = dto.AuthorizedBy,
+                PdfUrl = pdfUrl,
+                CompanyId = companyId,
+                CreatedBy = userId,
+                CreatedOn = DateTime.UtcNow
+            };
+
+            // ✅ Ensure connection is open
+            if (_db.State != ConnectionState.Open)
+                _db.Open();
+
+            using var transaction = _db.BeginTransaction();
             try
             {
-                int companyId = GetCurrentCompanyId();
-                int userId = GetCurrentUserId();
+                // Use transaction in repo call
+                var saved = await _repo.AddAsync(entity, transaction);
 
-                // Basic validation
-                if (request.EmployeeId <= 0)
-                    throw new ArgumentException("EmployeeId is required and must be valid.");
-                if (string.IsNullOrWhiteSpace(request.EmployeeName))
-                    throw new ArgumentException("Employee name is required.");
-                if (string.IsNullOrWhiteSpace(request.Designation))
-                    throw new ArgumentException("Designation is required.");
-                if (request.DateOfJoining == default)
-                    throw new ArgumentException("Date of joining must be valid.");
-                if (request.ConfirmationDate == default)
-                    throw new ArgumentException("Confirmation date must be valid.");
-                if (request.IssuedDate == default)
-                    throw new ArgumentException("Issued date must be valid.");
-
-                var confirmationLetter = new ConfirmationLetter
+                // Optionally, make LetterMasterService transactional if it supports it
+                await _letterMasterService.AddLetterAsync(new LetterMaster
                 {
-                    EmployeeId = request.EmployeeId,
-                    EmployeeName = request.EmployeeName,
-                    Designation = request.Designation,
-                    Department = request.Department,
-                    DateOfJoining = request.DateOfJoining,
-                    ConfirmationDate = request.ConfirmationDate,
-                    EmploymentType = request.EmploymentType,
-                    Remarks = request.Remarks,
-                    IssuedDate = request.IssuedDate,
-                    AuthorizedBy = request.AuthorizedBy,
+                    LetterType = "ConfirmationLetter",
+                    EmployeeId = entity.EmployeeId,
+                    CandidateName = saved.EmployeeName,
+                    PdfUrl = saved.PdfUrl,
+                    Reason = saved.Remarks,
+                    Description = $"Confirmation Letter for {saved.EmployeeName}",
                     CompanyId = companyId,
-                    CreatedBy = userId,
-                    CreatedOn = DateTime.UtcNow
-                };
+                    IssuedBy = userId,
+                    IssueDate = DateTime.UtcNow
+                }, transaction);
 
-                int confirmationId = await _confirmationLetterRepository.CreateConfirmationLetterAsync(confirmationLetter);
-                confirmationLetter.ConfirmationId = confirmationId;
-
-                return MapToResponse(confirmationLetter);
+                transaction.Commit();
+                return MapToResponse(saved);
             }
-            catch (Exception ex)
+            catch
             {
-                Console.WriteLine("[ERROR] CreateConfirmationLetterAsync failed: " + ex.Message);
+                transaction.Rollback();
                 throw;
             }
         }
 
-        // 🔹 Get Confirmation Letter by ID
-        public async Task<ConfirmationLetterResponse?> GetConfirmationLetterByIdAsync(int confirmationId)
+        public async Task<ConfirmationLetterResponse?> GetByIdAsync(int id)
         {
+            var entity = await _repo.GetByIdAsync(id, GetCurrentCompanyId());
+            return entity == null ? null : MapToResponse(entity);
+        }
+
+        public async Task<List<ConfirmationLetterResponse>> GetAllAsync()
+        {
+            var list = await _repo.GetAllAsync(GetCurrentCompanyId());
+            var response = new List<ConfirmationLetterResponse>();
+
+            foreach (var item in list)
+                response.Add(MapToResponse(item));
+
+            return response;
+        }
+
+
+        public async Task<bool> DeleteAsync(int id)
+        {
+            int companyId = GetCurrentCompanyId();
+
+            // ✅ OPEN CONNECTION FIRST
+            if (_db.State != ConnectionState.Open)
+                _db.Open();
+
+            using var transaction = _db.BeginTransaction();
             try
             {
-                int companyId = GetCurrentCompanyId();
-                var letter = await _confirmationLetterRepository.GetConfirmationLetterByIdAsync(confirmationId, companyId);
-                if (letter == null) return null;
-
-                return MapToResponse(letter);
+                var deleted = await _repo.DeleteAsync(id, companyId, transaction);
+                transaction.Commit();
+                return deleted;
             }
-            catch (Exception ex)
+            catch
             {
-                Console.WriteLine("[ERROR] GetConfirmationLetterByIdAsync failed: " + ex.Message);
+                transaction.Rollback();
                 throw;
             }
         }
 
-        // 🔹 Get all Confirmation Letters for the company
-        public async Task<List<ConfirmationLetterResponse>> GetAllConfirmationLettersAsync()
-        {
-            try
-            {
-                int companyId = GetCurrentCompanyId();
-                var letters = await _confirmationLetterRepository.GetAllConfirmationLettersAsync(companyId);
-
-                return letters.Select(MapToResponse).ToList();
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine("[ERROR] GetAllConfirmationLettersAsync failed: " + ex.Message);
-                throw;
-            }
-        }
-
-        // 🔹 Mapper: Entity → Response DTO
-        private ConfirmationLetterResponse MapToResponse(ConfirmationLetter entity)
+        private static ConfirmationLetterResponse MapToResponse(ConfirmationLetter e)
         {
             return new ConfirmationLetterResponse
             {
-                ConfirmationId = entity.ConfirmationId,
-                EmployeeId = entity.EmployeeId,
-                EmployeeName = entity.EmployeeName,
-                Designation = entity.Designation,
-                Department = entity.Department,
-                DateOfJoining = entity.DateOfJoining,
-                ConfirmationDate = entity.ConfirmationDate,
-                EmploymentType = entity.EmploymentType,
-                Remarks = entity.Remarks,
-                IssuedDate = entity.IssuedDate,
-                AuthorizedBy = entity.AuthorizedBy,
-                CompanyId = entity.CompanyId,
-                CompanyName = entity.CompanyName,
-                CreatedBy = entity.CreatedBy,
-                CreatedOn = entity.CreatedOn,
-                UpdatedBy = entity.UpdatedBy,
-                UpdatedOn = entity.UpdatedOn
+                ConfirmationId = e.ConfirmationId,
+                EmployeeId = e.EmployeeId,
+                EmployeeName = e.EmployeeName,
+                Email = e.Email,
+                Designation = e.Designation,
+                DateOfJoining = e.DateOfJoining,
+                ConfirmationDate = e.ConfirmationDate,
+                EmploymentType = e.EmploymentType,
+                CompanyId = e.CompanyId,
+                Remarks = e.Remarks,
+                AuthorizedBy = e.AuthorizedBy,
+                PdfUrl = e.PdfUrl,
+                CreatedBy = e.CreatedBy,
+                CreatedOn = e.CreatedOn
             };
         }
     }

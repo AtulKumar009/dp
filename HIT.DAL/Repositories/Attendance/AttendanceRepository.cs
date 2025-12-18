@@ -64,6 +64,158 @@ namespace HIT.DAL.Repositories.Attendance
                 throw;
             }
         }
+        public async Task<int> SaveMonthlyAttendanceSummaryAsync(MonthlyAttendanceSummary model, int companyId)
+        {
+            try
+            {
+                using var conn = new SqlConnection(_connectionString);
+
+                var query = @"
+            INSERT INTO MonthlyAttendanceSummary
+            (
+                EmployeeId,
+                CompanyId,
+                TotalMonthDays,
+                PresentDays,
+                LeaveDays,
+                AbsentDays,
+                OTHours,
+                Month,
+                Year,
+                CreatedAt,
+                CreatedBy,
+                UpdatedAt,
+                UpdatedBy
+            )
+            VALUES
+            (
+                @EmployeeId,
+                @CompanyId,
+                @TotalMonthDays,
+                @PresentDays,
+                @LeaveDays,
+                @AbsentDays,
+                @OTHours,
+                @Month,
+                @Year,
+                @CreatedAt,
+                @CreatedBy,
+                @UpdatedAt,
+                @UpdatedBy
+            );
+
+            SELECT CAST(SCOPE_IDENTITY() AS INT);
+        ";
+
+                var id = await conn.QuerySingleAsync<int>(query, new
+                {
+                    model.EmployeeId,
+                    CompanyId = companyId,
+                    model.TotalMonthDays,
+                    model.PresentDays,
+                    model.LeaveDays,
+                    model.AbsentDays,
+                    model.OTHours,
+                    model.Month,      // NEW
+                    model.Year,       // NEW
+                    model.CreatedAt,
+                    model.CreatedBy,
+                    model.UpdatedAt,
+                    model.UpdatedBy
+                });
+
+                return id;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[SaveMonthlyAttendanceSummaryAsync] ERROR: {ex.Message}");
+                throw;
+            }
+        }
+        public async Task<int> UpdateMonthlyAttendanceSummaryAsync(MonthlyAttendanceSummary model)
+        {
+            try
+            {
+                using var conn = new SqlConnection(_connectionString);
+
+                var query = @"
+            UPDATE MonthlyAttendanceSummary
+            SET 
+                TotalMonthDays = @TotalMonthDays,
+                PresentDays = @PresentDays,
+                LeaveDays = @LeaveDays,
+                AbsentDays = @AbsentDays,
+                OTHours = @OTHours,
+                UpdatedAt = @UpdatedAt,
+                UpdatedBy = @UpdatedBy
+            WHERE EmployeeId = @EmployeeId
+              AND CompanyId = @CompanyId
+              AND Month = @Month
+              AND Year = @Year;
+        ";
+
+                var rowsAffected = await conn.ExecuteAsync(query, new
+                {
+                    model.EmployeeId,
+                    model.CompanyId,
+                    model.Month,    // NEW
+                    model.Year,     // NEW
+                    model.TotalMonthDays,
+                    model.PresentDays,
+                    model.LeaveDays,
+                    model.AbsentDays,
+                    model.OTHours,
+                    model.UpdatedAt,
+                    model.UpdatedBy
+                });
+
+                return rowsAffected;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[UpdateMonthlyAttendanceSummaryAsync] ERROR: {ex.Message}");
+                throw;
+            }
+        }
+        public async Task<List<MonthlyAttendanceSummary>> GetAllMonthlyAttendanceSummariesAsync(int companyId)
+        {
+            try
+            {
+                using var conn = new SqlConnection(_connectionString);
+
+                var query = @"
+           SELECT 
+    EmployeeId,
+    CompanyId,
+    TotalMonthDays,
+    PresentDays,
+    LeaveDays,
+    AbsentDays,
+    OTHours,
+    Month,
+    Year,
+    CreatedAt,
+    CreatedBy,
+    UpdatedAt,
+    UpdatedBy
+FROM MonthlyAttendanceSummary
+WHERE CompanyId = @CompanyId
+ORDER BY EmployeeId;
+        ";
+
+                var list = await conn.QueryAsync<MonthlyAttendanceSummary>(query, new
+                {
+                    CompanyId = companyId
+                });
+
+                return list.ToList();
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[GetAllMonthlyAttendanceSummariesAsync] ERROR: {ex.Message}");
+                throw;
+            }
+        }
 
         public async Task<int> CreateAttendanceAsync(EmployeeAttendance attendance)
         {

@@ -18,17 +18,14 @@ namespace HIT.Common.DTOs.Policy.Compliance
         public int? GraceMinutesBeforeOT { get; set; }
         public DateTime EffectiveFrom { get; set; }
         public DateTime? EffectiveTo { get; set; }
-        public int? SpecialAllowancePolicyId { get; set; }
-        public int? BonusPolicyId { get; set; }
+        public int PaymentAdjustmentId { get; set; }                  // PK
+
         public decimal? MaxOTHours { get; set; }
-        public string? OverflowHandlingType { get; set; }
-        public int? OverflowPolicyId { get; set; }
-        public string? OverflowFormula { get; set; }
+       
         public bool IncludeOverflowInPayroll { get; set; }
         public string CalculationFormula { get; set; }
         public string AdditionalMetadataJson { get; set; }
         public bool IsEnabled { get; set; }
         public string Notes { get; set; }
-        public int? CreatedBy { get; set; }
     }
 }

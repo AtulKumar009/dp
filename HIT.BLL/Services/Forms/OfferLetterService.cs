@@ -1,11 +1,13 @@
-﻿using HIT.BLL.Interfaces.Forms;
+﻿using Dapper;
+using System;
+using HIT.BLL.Interfaces.Forms;
 using HIT.Common.DTOs.Forms.OfferLetterDTO;
 using HIT.Common.Interfaces;
 using HIT.DAL.Interfaces.Forms;
+using HIT.DAL.Models.Forms;
 using Microsoft.AspNetCore.Http;
-using System;
 using System.Collections.Generic;
-using System.Linq;
+using System.Data;
 using System.Security.Claims;
 using System.Threading.Tasks;
 
@@ -14,105 +16,207 @@ namespace HIT.BLL.Services.Forms
     public class OfferLetterService : IOfferLetterService
     {
         private readonly IOfferLetterRepository _repo;
+        private readonly IDbConnection _db;
         private readonly IHttpContextAccessor _httpContextAccessor;
         private readonly ITokenHelper _tokenHelper;
+        private readonly ILetterMasterService _letterMasterService;
 
         public OfferLetterService(
             IOfferLetterRepository repo,
+            IDbConnection db,
             IHttpContextAccessor httpContextAccessor,
-            ITokenHelper tokenHelper)
+            ITokenHelper tokenHelper,
+            ILetterMasterService letterMasterService)
         {
             _repo = repo;
+            _db = db;
             _httpContextAccessor = httpContextAccessor;
             _tokenHelper = tokenHelper;
-        }
-
-        private int GetCurrentCompanyId()
-        {
-            var companyId = _tokenHelper.GetCompanyIdFromHttpContext(_httpContextAccessor.HttpContext);
-            if (!companyId.HasValue) throw new UnauthorizedAccessException("Company context missing.");
-            return companyId.Value;
+            _letterMasterService = letterMasterService;
         }
 
         private int GetCurrentUserId()
         {
             var userIdClaim = _httpContextAccessor.HttpContext?.User?
-                .Claims.FirstOrDefault(c => c.Type == ClaimTypes.NameIdentifier)?.Value;
+                .FindFirst(ClaimTypes.NameIdentifier)?.Value;
 
-            if (string.IsNullOrEmpty(userIdClaim) || !int.TryParse(userIdClaim, out int userId))
-                throw new UnauthorizedAccessException("User ID not found in token or invalid.");
+            if (!int.TryParse(userIdClaim, out int userId))
+                throw new UnauthorizedAccessException("Invalid UserId");
 
             return userId;
         }
 
-        public async Task<OfferLetterResponseDto> CreateOfferLetterAsync(OfferLetterRequestDto request)
+        private int GetCurrentCompanyId()
+        {
+            var companyId = _tokenHelper.GetCompanyIdFromHttpContext(_httpContextAccessor.HttpContext);
+            if (!companyId.HasValue)
+                throw new UnauthorizedAccessException("CompanyId missing from token");
+
+            return companyId.Value;
+        }
+
+        public async Task<OfferLetterResponseDto> CreateAsync(OfferLetterRequestDto dto, string? pdfUrl)
         {
             int companyId = GetCurrentCompanyId();
             int userId = GetCurrentUserId();
 
-            var offerLetter = new OfferLetter
+            var entity = new OfferLetter
             {
-                CandidateName = request.CandidateName,
+                CandidateName = dto.CandidateName,
+                Email = dto.Email,
+                Phone = dto.Phone,
+                Address = dto.Address,
+                DateOfJoining = dto.DateOfJoining,
+                IssuedDate = dto.IssuedDate,
+                JobTitle = dto.JobTitle,
+                EmploymentType = dto.EmploymentType,
+                Salary = dto.Salary,
+                Duration = dto.Duration,
+                Department = dto.Department,
+                CustomFieldsJson = dto.CustomFieldsJson,
+                PdfUrl = pdfUrl,
                 CompanyId = companyId,
-                Address = request.Address,
-                DateOfJoining = request.DateOfJoining,
-                IssuedDate = request.IssuedDate,
-                JobTitle = request.JobTitle,
-                EmploymentType = request.EmploymentType,
-                Salary = request.Salary,
-                Duration = request.Duration,
-                Department = request.Department,
-                TemplateId = request.TemplateId,
-                CustomFieldsJson = request.CustomFieldsJson,
-
                 CreatedBy = userId,
-                CreatedOn = DateTime.UtcNow,
-                UpdatedBy = 0,
-                UpdatedOn = DateTime.MinValue
+                CreatedOn = DateTime.UtcNow
             };
 
-            var created = await _repo.CreateOfferLetterAsync(offerLetter);
+            // ✅ Ensure connection is open
+            if (_db.State != ConnectionState.Open)
+                _db.Open();
 
-            return MapToDto(created);
+            using var transaction = _db.BeginTransaction();
+            try
+            {
+                // Use transaction in repo call
+                var saved = await _repo.AddAsync(entity, transaction);
+
+                // Optionally, make LetterMasterService transactional if it supports it
+                await _letterMasterService.AddLetterAsync(new LetterMaster
+                {
+                    LetterType = "OfferLetter",
+                    CandidateName = saved.CandidateName,
+                    PdfUrl = saved.PdfUrl,
+                    Description = $"Offer Letter for {saved.CandidateName}",
+                    CompanyId = companyId,
+                    IssuedBy = userId,
+                    IssueDate = DateTime.UtcNow
+                }, transaction);
+
+                transaction.Commit();
+                return MapToResponse(saved);
+            }
+            catch
+            {
+                transaction.Rollback();
+                throw;
+            }
         }
 
-        public async Task<OfferLetterResponseDto> GetOfferLetterByIdAsync(int offerId)
+        public async Task<OfferLetterResponseDto?> GetByIdAsync(int id)
+        {
+            var entity = await _repo.GetByIdAsync(id, GetCurrentCompanyId());
+            return entity == null ? null : MapToResponse(entity);
+        }
+
+        public async Task<List<OfferLetterResponseDto>> GetAllAsync()
+        {
+            var list = await _repo.GetAllAsync(GetCurrentCompanyId());
+            var response = new List<OfferLetterResponseDto>();
+
+            foreach (var item in list)
+                response.Add(MapToResponse(item));
+
+            return response;
+        }
+
+        public async Task<OfferLetterResponseDto?> UpdateAsync(OfferLetterUpdateRequestDto dto)
         {
             int companyId = GetCurrentCompanyId();
-            var data = await _repo.GetOfferLetterById(offerId, companyId);
-            if (data == null) return null;
+            int userId = GetCurrentUserId();
 
-            return MapToDto(data);
+            var entity = new OfferLetter
+            {
+                OfferId = dto.OfferId,
+                CandidateName = dto.CandidateName,
+                Email = dto.Email,
+                Phone = dto.Phone,
+                Address = dto.Address,
+                DateOfJoining = dto.DateOfJoining,
+                IssuedDate = dto.IssuedDate,
+                JobTitle = dto.JobTitle,
+                EmploymentType = dto.EmploymentType,
+                Salary = dto.Salary,
+                Duration = dto.Duration,
+                Department = dto.Department,
+                CustomFieldsJson = dto.CustomFieldsJson,
+                PdfUrl = dto.PdfUrl,
+                CompanyId = companyId,
+                UpdatedBy = userId,
+                UpdatedOn = DateTime.UtcNow
+            };
+
+            // ✅ OPEN CONNECTION FIRST
+            if (_db.State != ConnectionState.Open)
+                _db.Open();
+
+            using var transaction = _db.BeginTransaction();
+            try
+            {
+                var updated = await _repo.UpdateAsync(entity, transaction);
+                transaction.Commit();
+                return updated == null ? null : MapToResponse(updated);
+            }
+            catch
+            {
+                transaction.Rollback();
+                throw;
+            }
         }
 
-        public async Task<List<OfferLetterResponseDto>> GetAllOfferLettersAsync()
+        public async Task<bool> DeleteAsync(int id)
         {
             int companyId = GetCurrentCompanyId();
-            var list = await _repo.GetAllOfferLetterAsync(companyId);
-            return list.Select(MapToDto).ToList();
+
+            // ✅ OPEN CONNECTION FIRST
+            if (_db.State != ConnectionState.Open)
+                _db.Open();
+
+            using var transaction = _db.BeginTransaction();
+            try
+            {
+                var deleted = await _repo.DeleteAsync(id, companyId, transaction);
+                transaction.Commit();
+                return deleted;
+            }
+            catch
+            {
+                transaction.Rollback();
+                throw;
+            }
         }
 
-        private OfferLetterResponseDto MapToDto(OfferLetter data)
+        private static OfferLetterResponseDto MapToResponse(OfferLetter e)
         {
             return new OfferLetterResponseDto
             {
-                OfferId = data.OfferId,
-                CandidateName = data.CandidateName,
-                CompanyId = data.CompanyId,
-                Address = data.Address,
-                DateOfJoining = data.DateOfJoining,
-                IssuedDate = data.IssuedDate,
-                JobTitle = data.JobTitle,
-                EmploymentType = data.EmploymentType,
-                Salary = data.Salary,
-                Duration = data.Duration,
-                Department = data.Department,
-                TemplateId = data.TemplateId,
-                CustomFieldsJson = data.CustomFieldsJson,
-                CreatedBy = data.CreatedBy,
-                CreatedOn = data.CreatedOn,
-                UpdatedBy = data.UpdatedBy,
-                UpdatedOn = data.UpdatedOn
+                OfferId = e.OfferId,
+                CandidateName = e.CandidateName,
+                Email = e.Email,
+                Phone = e.Phone,
+                Address = e.Address,
+                DateOfJoining = e.DateOfJoining,
+                IssuedDate = e.IssuedDate,
+                JobTitle = e.JobTitle,
+                EmploymentType = e.EmploymentType,
+                Salary = e.Salary,
+                Duration = e.Duration,
+                Department = e.Department,
+                CustomFieldsJson = e.CustomFieldsJson,
+                PdfUrl = e.PdfUrl,
+                CreatedBy = e.CreatedBy,
+                CreatedOn = e.CreatedOn,
+                UpdatedBy = e.UpdatedBy,
+                UpdatedOn = e.UpdatedOn
             };
         }
     }

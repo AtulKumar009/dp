@@ -33,6 +33,8 @@ namespace HIT.Common.DTOs.Policy.AttendancePolicy
         public List<int> ComplianceRuleIds { get; set; } = new();
 
         public AttendanceInputConfig AttendanceInputConfig { get; set; } = new();
+        public AttendancePolicyExtendedRules ExtendedRules { get; set; } = new(); // ✅ NEW
+
         public EscalationConfig EscalationConfig { get; set; } = new();
         public SalaryIntegrationConfig SalaryIntegration { get; set; } = new();
         public ExceptionHandlingConfig ExceptionHandling { get; set; } = new();

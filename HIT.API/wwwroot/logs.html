@@ -1,0 +1,293 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>API Live Logs</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/microsoft-signalr/7.0.7/signalr.min.js"></script>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background: #1e1e1e;
+            color: #f0f0f0;
+            margin: 0;
+            padding: 0;
+        }
+
+        h1 {
+            text-align: center;
+            padding: 1rem;
+            margin: 0;
+            background: #2e2e2e;
+        }
+
+        #controls {
+            padding: 1rem;
+            background: #2e2e2e;
+            text-align: center;
+        }
+
+            #controls button {
+                padding: 0.5rem 1rem;
+                margin: 0 0.5rem;
+                background: #00bcd4;
+                color: white;
+                border: none;
+                border-radius: 4px;
+                cursor: pointer;
+            }
+
+                #controls button:hover {
+                    background: #008ba3;
+                }
+
+        #logs {
+            padding: 1rem;
+            overflow-y: scroll;
+            height: calc(100vh - 150px);
+        }
+
+        .log-entry {
+            border-left: 4px solid #00bcd4;
+            background: #2e2e2e;
+            padding: 0.5rem 1rem;
+            margin-bottom: 0.5rem;
+            border-radius: 4px;
+        }
+
+            .log-entry h3 {
+                margin: 0;
+                font-size: 1rem;
+                color: #00bcd4;
+                display: flex;
+                align-items: center;
+                gap: 0.5rem;
+            }
+
+            .log-entry p {
+                margin: 0.2rem 0;
+                font-size: 0.85rem;
+            }
+
+        .status-badge {
+            padding: 0.2rem 0.5rem;
+            border-radius: 4px;
+            font-size: 0.75rem;
+            font-weight: bold;
+        }
+
+        .status-2xx {
+            background: #4caf50;
+            color: white;
+        }
+
+        .status-3xx {
+            background: #2196f3;
+            color: white;
+        }
+
+        .status-4xx {
+            background: #ff9800;
+            color: white;
+        }
+
+        .status-5xx {
+            background: #f44336;
+            color: white;
+        }
+
+        .method-post {
+            color: #ff9800;
+        }
+
+        .method-get {
+            color: #4caf50;
+        }
+
+        .method-put {
+            color: #2196f3;
+        }
+
+        .method-delete {
+            color: #f44336;
+        }
+
+        .username {
+            font-weight: bold;
+        }
+
+        pre {
+            background: #1e1e1e;
+            padding: 0.5rem;
+            border-radius: 4px;
+            overflow-x: auto;
+            max-height: 300px;
+            overflow-y: auto;
+        }
+
+        .error {
+            color: #ff4c4c;
+            font-weight: bold;
+        }
+
+        .connection-status {
+            padding: 0.5rem;
+            text-align: center;
+            font-weight: bold;
+        }
+
+        .connected {
+            background: #4caf50;
+            color: white;
+        }
+
+        .disconnected {
+            background: #f44336;
+            color: white;
+        }
+    </style>
+</head>
+<body>
+    <h1>🔴 API Live Logs</h1>
+    <div id="connection-status" class="connection-status disconnected">Disconnected</div>
+    <div id="controls">
+        <button onclick="clearLogs()">Clear Logs</button>
+        <button onclick="toggleAutoScroll()">Toggle Auto-Scroll (<span id="scroll-status">ON</span>)</button>
+    </div>
+    <div id="logs"></div>
+
+    <script>
+        const logsDiv = document.getElementById('logs');
+        const statusDiv = document.getElementById('connection-status');
+        let autoScroll = true;
+
+        function toggleAutoScroll() {
+            autoScroll = !autoScroll;
+            document.getElementById('scroll-status').textContent = autoScroll ? 'ON' : 'OFF';
+        }
+
+        function clearLogs() {
+            logsDiv.innerHTML = '';
+        }
+
+        async function getOwnerToken(companyId) {
+            try {
+                const res = await fetch(`https://digipaystagging.digicodesoftware.com/api/logs/token?companyId=${companyId}`);
+                if (!res.ok) throw new Error(`Failed to get token: ${res.status}`);
+                const data = await res.json();
+                return data.token;
+            } catch (err) {
+                addErrorLog("Error fetching owner token: " + err.message);
+                return null;
+            }
+        }
+
+        function addErrorLog(msg) {
+            const div = document.createElement("div");
+            div.className = "log-entry error";
+            div.textContent = msg;
+            logsDiv.appendChild(div);
+            if (autoScroll) logsDiv.scrollTop = logsDiv.scrollHeight;
+        }
+
+        function getStatusBadge(statusCode) {
+            if (!statusCode) return '';
+            let className = 'status-badge ';
+            if (statusCode >= 200 && statusCode < 300) className += 'status-2xx';
+            else if (statusCode >= 300 && statusCode < 400) className += 'status-3xx';
+            else if (statusCode >= 400 && statusCode < 500) className += 'status-4xx';
+            else if (statusCode >= 500) className += 'status-5xx';
+
+            return `<span class="${className}">${statusCode}</span>`;
+        }
+
+        async function startConnection() {
+            const companyId = 1;
+            const jwtToken = await getOwnerToken(companyId);
+
+            if (!jwtToken) {
+                addErrorLog("Cannot get owner token. Check API and CORS settings.");
+                return;
+            }
+
+            const connection = new signalR.HubConnectionBuilder()
+                .withUrl("https://digipaystagging.digicodesoftware.com/logHub", { accessTokenFactory: () => jwtToken })
+                .withAutomaticReconnect()
+                .build();
+
+            connection.on("ReceiveLog", (log) => {
+                console.log("=== RAW LOG RECEIVED ===");
+                console.log("Type:", typeof log);
+                console.log("Log object:", log);
+                console.log("Log.method:", log?.method);  // Note: lowercase
+                console.log("Log.path:", log?.path);      // Note: lowercase
+                console.log("Log.username:", log?.username); // Note: lowercase
+                console.log("========================");
+
+                // Check if log is valid
+                if (!log) {
+                    console.error("Received null/undefined log");
+                    addErrorLog("Received invalid log data");
+                    return;
+                }
+
+                const div = document.createElement("div");
+                div.className = "log-entry";
+
+                // Use camelCase properties (lowercase first letter)
+                const methodClass = `method-${(log.method || "UNKNOWN").toLowerCase()}`;
+                const statusBadge = getStatusBadge(log.statusCode);
+                const fullPath = (log.path || "") + (log.queryString || '');
+
+                let html = `<h3>
+                        <span class="${methodClass}">${log.method || "UNKNOWN"}</span>
+                        ${statusBadge}
+                        <span>${fullPath || "No path"}</span>
+                    </h3>
+                    <p><span class="username">User:</span> ${log.username || "Anonymous"} (ID: ${log.userId || "N/A"})</p>
+                    <p><span class="timestamp">Timestamp:</span> ${log.timestamp || new Date().toLocaleString()}</p>`;
+
+                if (log.body) {
+                    const bodyStr = typeof log.body === 'string' ? log.body : JSON.stringify(log.body, null, 2);
+                    html += `<p><strong>Request Body:</strong> <pre>${bodyStr}</pre></p>`;
+                }
+
+                if (log.response) {
+                    const responseStr = typeof log.response === 'string' ? log.response : JSON.stringify(log.response, null, 2);
+                    html += `<p><strong>Response:</strong> <pre>${responseStr}</pre></p>`;
+                }
+
+                div.innerHTML = html;
+                logsDiv.appendChild(div);
+                if (autoScroll) logsDiv.scrollTop = logsDiv.scrollHeight;
+            });
+
+            connection.onreconnecting(() => {
+                statusDiv.textContent = 'Reconnecting...';
+                statusDiv.className = 'connection-status disconnected';
+            });
+
+            connection.onreconnected(() => {
+                statusDiv.textContent = '🟢 Connected';
+                statusDiv.className = 'connection-status connected';
+            });
+
+            connection.onclose(() => {
+                statusDiv.textContent = '🔴 Disconnected';
+                statusDiv.className = 'connection-status disconnected';
+            });
+
+            try {
+                await connection.start();
+                statusDiv.textContent = '🟢 Connected';
+                statusDiv.className = 'connection-status connected';
+                console.log("Connected to logHub");
+            } catch (err) {
+                addErrorLog("Failed to connect to logHub: " + err.message);
+                statusDiv.textContent = '🔴 Connection Failed';
+            }
+        }
+
+        startConnection();
+    </script>
+</body>
+</html>

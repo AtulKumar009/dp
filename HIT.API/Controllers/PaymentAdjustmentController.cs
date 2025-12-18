@@ -77,18 +77,69 @@ namespace HIT.API.Controllers
         [HttpGet("getAll")]
         public async Task<IActionResult> GetAllPaymentAdjustmentAsync()
         {
-            var paymentAdjustment = await _paymentAdjustmentService.GetAllPaymentAdjustmentAsync();
-            return Ok(paymentAdjustment);
+            try
+            {
+                var paymentAdjustments = await _paymentAdjustmentService.GetAllPaymentAdjustmentAsync();
+
+                if (paymentAdjustments == null || !paymentAdjustments.Any())
+                {
+                    return NotFound(new
+                    {
+                        Success = false,
+                        Message = "No payment adjustments found."
+                    });
+                }
+
+                return Ok(new
+                {
+                    Success = true,
+                    Message = "Payment adjustments fetched successfully.",
+                    Data = paymentAdjustments
+                });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new
+                {
+                    Success = false,
+                    Message = "An error occurred while fetching payment adjustments.",
+                    Details = ex.Message
+                });
+            }
         }
+
         [HttpGet("getById/{id}")]
         public async Task<IActionResult> GetPaymentAdjustmentByIdAsync(int id)
         {
-            var paymentAdjustment = await _paymentAdjustmentService.GetPaymentAdjustmentByIdAsync(id);
+            try
+            {
+                var paymentAdjustment = await _paymentAdjustmentService.GetPaymentAdjustmentByIdAsync(id);
 
-            if (paymentAdjustment == null)
-                return NotFound($"Payment Adjustment with ID {id} not found.");
+                if (paymentAdjustment == null)
+                {
+                    return NotFound(new
+                    {
+                        Success = false,
+                        Message = $"Payment Adjustment with ID {id} not found."
+                    });
+                }
 
-            return Ok(paymentAdjustment);
+                return Ok(new
+                {
+                    Success = true,
+                    Message = "Payment adjustment fetched successfully.",
+                    Data = paymentAdjustment
+                });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new
+                {
+                    Success = false,
+                    Message = "An error occurred while fetching the payment adjustment.",
+                    Details = ex.Message
+                });
+            }
         }
 
     }

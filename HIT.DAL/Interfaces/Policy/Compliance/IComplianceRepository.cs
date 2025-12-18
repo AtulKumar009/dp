@@ -11,9 +11,9 @@ namespace HIT.DAL.Interfaces.Policy.Compliance
     {
         Task<int> CreateComplianceAsync(ComplianceMaster model);
         Task<int> UpdateComplianceAsync(int id, ComplianceMaster model);
-        Task<int> DeleteComplianceAsync(int complianceId, string updatedBy);
-        Task<ComplianceMaster?> GetComplianceByIdAsync(int complianceId);
-        Task<IEnumerable<ComplianceMaster>> GetAllCompliancesAsync();
+        Task<int> DeleteComplianceAsync(int complianceId, int updatedBy, int compnayId);
+        Task<ComplianceMaster?> GetComplianceByIdAsync(int complianceId, int companyId);
+        Task<IEnumerable<ComplianceMaster>> GetAllCompliancesAsync(int companyId);
 
 
     }

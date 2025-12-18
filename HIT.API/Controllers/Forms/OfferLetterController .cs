@@ -1,92 +1,70 @@
-﻿using HIT.BLL.Interfaces.Forms;
+﻿using HIT.BLL.Interfaces;
+using HIT.BLL.Interfaces.Forms;
 using HIT.Common.DTOs.Forms.OfferLetterDTO;
+using HIT.DAL.Models.Forms;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using System;
-using System.Collections.Generic;
+using System.IO;
 using System.Threading.Tasks;
 
 namespace HIT.API.Controllers.Forms
 {
-    [Route("api/[controller]")]
+    [Authorize]
     [ApiController]
+    [Route("api/[controller]")]
     public class OfferLetterController : ControllerBase
     {
-        private readonly IOfferLetterService _offerLetterService;
+        private readonly IOfferLetterService _service;
+        private readonly ICloudinaryService _cloudinary;
 
-        public OfferLetterController(IOfferLetterService offerLetterService)
+        public OfferLetterController(
+            IOfferLetterService service,
+            ICloudinaryService cloudinary)
         {
-            _offerLetterService = offerLetterService;
+            _service = service;
+            _cloudinary = cloudinary;
         }
 
-        // POST: api/OfferLetter
-        [HttpPost]
-        //[Authorize] // Only authenticated users
-        public async Task<ActionResult<OfferLetterResponseDto>> CreateOfferLetter([FromBody] OfferLetterRequestDto request)
+        [HttpPost("create")]
+        public async Task<IActionResult> Create([FromForm] OfferLetterRequestDto dto)
         {
-            try
-            {
-                if (request == null)
-                    return BadRequest("Offer letter request cannot be null.");
+            string? pdfUrl = null;
 
-                var result = await _offerLetterService.CreateOfferLetterAsync(request);
-                return CreatedAtAction(nameof(GetOfferLetterById), new { offerId = result.OfferId }, result);
-            }
-            catch (UnauthorizedAccessException ex)
+            if (dto.File != null)
             {
-                return Unauthorized(ex.Message);
+                using var stream = dto.File.OpenReadStream();
+                pdfUrl = await _cloudinary.UploadFileAsync(
+                    stream,
+                    dto.File.FileName,
+                    "offer-letters");
             }
-            catch (Exception ex)
-            {
-                Console.WriteLine("[ERROR] CreateOfferLetter failed: " + ex.Message);
-                return StatusCode(500, "Internal server error.");
-            }
+
+            return Ok(await _service.CreateAsync(dto, pdfUrl));
         }
 
-        // GET: api/OfferLetter/{offerId}
-        [HttpGet("{offerId:int}")]
-       // [Authorize]
-        public async Task<ActionResult<OfferLetterResponseDto>> GetOfferLetterById(int offerId)
+        [HttpGet("{id}")]
+        public async Task<IActionResult> Get(int id)
         {
-            try
-            {
-                var offerLetter = await _offerLetterService.GetOfferLetterByIdAsync(offerId);
-
-                if (offerLetter == null)
-                    return NotFound($"Offer letter with ID {offerId} not found.");
-
-                return Ok(offerLetter);
-            }
-            catch (UnauthorizedAccessException ex)
-            {
-                return Unauthorized(ex.Message);
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine("[ERROR] GetOfferLetterById failed: " + ex.Message);
-                return StatusCode(500, "Internal server error.");
-            }
+            var result = await _service.GetByIdAsync(id);
+            return result == null ? NotFound() : Ok(result);
         }
 
-        // GET: api/OfferLetter
-        [HttpGet]
-       // [Authorize]
-        public async Task<ActionResult<List<OfferLetterResponseDto>>> GetAllOfferLetters()
+        [HttpGet("all")]
+        public async Task<IActionResult> GetAll()
+            => Ok(await _service.GetAllAsync());
+
+        [HttpPut("update")]
+        public async Task<IActionResult> Update(
+            [FromBody] OfferLetterUpdateRequestDto dto)
         {
-            try
-            {
-                var offerLetters = await _offerLetterService.GetAllOfferLettersAsync();
-                return Ok(offerLetters);
-            }
-            catch (UnauthorizedAccessException ex)
-            {
-                return Unauthorized(ex.Message);
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine("[ERROR] GetAllOfferLetters failed: " + ex.Message);
-                return StatusCode(500, "Internal server error.");
-            }
+            var result = await _service.UpdateAsync(dto);
+            return result == null ? NotFound() : Ok(result);
         }
+
+        [HttpDelete("{id}")]
+        public async Task<IActionResult> Delete(int id)
+            => Ok(await _service.DeleteAsync(id));
     }
 }

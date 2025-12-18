@@ -21,17 +21,18 @@ namespace HIT.DAL.Interfaces.Salary
         Task<IEnumerable<SalaryEntity>> GetAllSalariesByCompanyAsync(int companyId);
         Task<SalaryEntity?> GetSalaryForEmployeeAsync(int employeeId, int year, int month);
         Task UpdatePFAsync(int employeeId, int year, int month, decimal pfAmount);
-         Task UpdateOTFieldsAsync(
-    int salaryId,
-    decimal otHours,
-    decimal otRate,
-    decimal otAmount,
-    decimal specialAllowance,
-    decimal adjustedOTHours,
-    decimal adjustedOTAmount,
-    decimal overflowHours,
-    decimal overflowAmount
-);
+        Task UpdateOTFieldsAsync(
+      int salaryId,
+      decimal otHours,
+      decimal otRate,
+      decimal otAmount,
+      decimal specialAllowance,
+      decimal adjustedOTHours,
+      decimal adjustedOTAmount,
+      decimal overflowHours,
+      decimal overflowAmount,
+      decimal bonus
+  );
         Task UpdateEmployeeESIAsync(int employeeId, int year, int month, decimal esiAmount);
         Task<List<SalaryEntity>> GetAllSalaryByMonthAsync(int companyId, int month);
         Task<List<SalaryEntity>> GetAllSalaryByYearAsync(int companyId, int year);

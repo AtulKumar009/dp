@@ -231,27 +231,27 @@ namespace HIT.DAL.Repositories.ApplyLeave
             }
         }
 
-        public async Task<IEnumerable<EmployeeLeaveMaster>> GetAllEmployeeApplyLeaveAsync()
+        public async Task<IEnumerable<EmployeeLeaveMaster>> GetAllEmployeeApplyLeaveAsync(int companyId)
         {
             try
             {
                 using var connection = DbContextHelper.GetConnection();
 
-                var sql = "SELECT * FROM EmployeeApplyLeaves";
-                var result = await connection.QueryAsync<EmployeeLeaveMaster>(sql);
+                var sql = @"SELECT * 
+                    FROM EmployeeApplyLeaves
+                    WHERE CompanyId = @CompanyId";
+
+                var result = await connection.QueryAsync<EmployeeLeaveMaster>(
+                    sql,
+                    new { CompanyId = companyId }   
+                );
+
                 return result.ToList();
             }
             catch (Exception ex)
             {
                 Console.WriteLine("[ERROR] Failed to retrieve EmployeeApplyLeaves:");
-                Console.WriteLine(ex.Message);
-                Console.WriteLine(ex.StackTrace);
-                if (ex.InnerException != null)
-                {
-                    Console.WriteLine("[INNER EXCEPTION]");
-                    Console.WriteLine(ex.InnerException.Message);
-                    Console.WriteLine(ex.InnerException.StackTrace);
-                }
+                Console.WriteLine(ex);
 
                 throw;
             }

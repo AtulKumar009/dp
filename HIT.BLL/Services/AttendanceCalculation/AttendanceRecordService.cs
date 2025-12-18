@@ -79,46 +79,97 @@ namespace HIT.BLL.Services.AttendanceCalculation
             _oTRateSlabMasterRepository = oTRateSlabMasterRepository;
             _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         }
-        public async Task<List<AttendanceRecordResponse>> GenerateAttendanceForDateAsync(DateTime date)
+        public async Task<(bool Success, string Message)> GenerateMonthlyAttendanceAsync(int month, int year)
         {
-            int companyId = GetCurrentCompanyId();
-            _logger.LogInformation("Generating attendance for all employees | Date:{Date} CompanyId:{CompanyId}", date.ToString("yyyy-MM-dd"), companyId);
+            _logger.LogInformation("📌 Starting monthly attendance generation for {Month}/{Year}", month, year);
 
-            var employees = await _employeeRepository.GetAllAsync();
-            if (employees == null || !employees.Any())
+            try
             {
-                _logger.LogWarning("No employees found for CompanyId:{CompanyId}", companyId);
-                throw new Exception("No employees found");
-            }
+                var employees = await _employeeRepository.GetAllAsync();
 
-            var results = new List<AttendanceRecordResponse>();
-
-            foreach (var employee in employees)
-            {
-                try
+                if (employees == null || employees.Count == 0)
                 {
-                    var dailyRequest = new AttendanceRecordRequest
+                    _logger.LogWarning("⚠ No employees found. Cannot generate attendance.");
+                    return (false, "No employees found to generate attendance.");
+                }
+
+                var start = new DateTime(year, month, 1);
+                var end = start.AddMonths(1).AddDays(-1);
+
+                int presentCount = 0;
+                int absentCount = 0;
+                int totalRecords = 0;
+
+                foreach (var emp in employees)
+                {
+                    _logger.LogInformation("➡ Generating records for EmployeeId: {EmpId}", emp.Id);
+
+                    for (var date = start; date <= end; date = date.AddDays(1))
                     {
-                        EmployeeId = employee.Id,
-                        AttendanceDate = date,
-                        Remarks = "Auto-generated for date"
-                    };
+                        // Fetch punches of ONE employee on ONE date
+                        var punches = await _attendanceService.GetAttendancesByEmployeeIdAndDateAsync(emp.Id, date);
 
-                    var record = await CreateAttendanceRecordAsync(dailyRequest);
-                    results.Add(record);
+                        var inPunch = punches?
+                            .Where(x => x.PunchType == "IN")
+                            .OrderBy(x => x.InTime)
+                            .FirstOrDefault();
 
-                    _logger.LogInformation("✅ Attendance created | EmployeeId:{EmpId} Date:{Date}", employee.Id, date.ToString("yyyy-MM-dd"));
+                        var outPunch = punches?
+                            .Where(x => x.PunchType == "OUT")
+                            .OrderByDescending(x => x.OutTime)
+                            .FirstOrDefault();
+
+                        DateTime? inTime = inPunch?.InTime;
+                        DateTime? outTime = outPunch?.OutTime;
+
+                        double totalHours = 0;
+                        string status;
+
+                        if (inTime != null && outTime != null)
+                        {
+                            totalHours = (outTime.Value - inTime.Value).TotalHours;
+                            status = "Present";
+                            presentCount++;
+                        }
+                        else
+                        {
+                            status = "Absent";
+                            absentCount++;
+                        }
+
+                        var record = new AttendanceRecord
+                        {
+                            EmployeeId = emp.Id,
+                            AttendanceDate = date,
+                            InTime = inTime,
+                            OutTime = outTime,
+                            TotalHoursWorked = totalHours,
+                        };
+
+                        await _attendanceRecordRepository.CreateAttendanceRecordAsync(record);
+
+                        totalRecords++;
+
+                        _logger.LogInformation("✔ Record saved | Emp:{EmpId} | Date:{Date} | Status:{Status}",
+                            emp.Id, date.ToString("yyyy-MM-dd"), status);
+                    }
                 }
-                catch (Exception ex)
-                {
-                    _logger.LogError(ex, "❌ Failed to create attendance | EmployeeId:{EmpId} Date:{Date}", employee.Id, date.ToString("yyyy-MM-dd"));
-                    // continue to next employee
-                }
+
+                string summary =
+                    $"Attendance generated for {month}/{year}. " +
+                    $"Total Records: {totalRecords}, Present: {presentCount}, Absent: {absentCount}.";
+
+                _logger.LogInformation("🎉 Finished generating monthly attendance: {Summary}", summary);
+
+                return (true, summary);
             }
-
-            _logger.LogInformation("Attendance generation completed for date {Date} | Total records: {Count}", date.ToString("yyyy-MM-dd"), results.Count);
-            return results;
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "💥 Error generating monthly attendance for {Month}/{Year}", month, year);
+                return (false, "Failed to generate monthly attendance. Please try again or contact support.");
+            }
         }
+
 
         public async Task<AttendanceRecordResponse> CreateAttendanceRecordAsync(AttendanceRecordRequest request)
         {
@@ -869,6 +920,50 @@ namespace HIT.BLL.Services.AttendanceCalculation
             );
 
             return result;
+        }
+
+
+
+
+        public async Task<List<AttendanceRecordResponse>> GenerateAttendanceForDateAsync(DateTime date)
+        {
+            int companyId = GetCurrentCompanyId();
+            _logger.LogInformation("Generating attendance for all employees | Date:{Date} CompanyId:{CompanyId}", date.ToString("yyyy-MM-dd"), companyId);
+
+            var employees = await _employeeRepository.GetAllAsync();
+            if (employees == null || !employees.Any())
+            {
+                _logger.LogWarning("No employees found for CompanyId:{CompanyId}", companyId);
+                throw new Exception("No employees found");
+            }
+
+            var results = new List<AttendanceRecordResponse>();
+
+            foreach (var employee in employees)
+            {
+                try
+                {
+                    var dailyRequest = new AttendanceRecordRequest
+                    {
+                        EmployeeId = employee.Id,
+                        AttendanceDate = date,
+                        Remarks = "Auto-generated for date"
+                    };
+
+                    var record = await CreateAttendanceRecordAsync(dailyRequest);
+                    results.Add(record);
+
+                    _logger.LogInformation("✅ Attendance created | EmployeeId:{EmpId} Date:{Date}", employee.Id, date.ToString("yyyy-MM-dd"));
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "❌ Failed to create attendance | EmployeeId:{EmpId} Date:{Date}", employee.Id, date.ToString("yyyy-MM-dd"));
+                    // continue to next employee
+                }
+            }
+
+            _logger.LogInformation("Attendance generation completed for date {Date} | Total records: {Count}", date.ToString("yyyy-MM-dd"), results.Count);
+            return results;
         }
 
 

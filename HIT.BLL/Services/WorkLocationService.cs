@@ -114,16 +114,17 @@ namespace HIT.BLL.Services
             }
         }
 
-        public async Task<List<WorkLocationResponse>> GetAllAsync(int companyId)
+        public async Task<List<WorkLocationResponse>> GetAllAsync()
         {
             try
             {
+                int companyId = GetCurrentCompanyId();
                 var list = await _repo.GetAllAsync(companyId);
                 return list.Select(MapToResponse).ToList();
             }
             catch (Exception ex)
             {
-                throw new Exception($"Error fetching WorkLocations for CompanyId {companyId}", ex);
+                throw new Exception($"Error fetching WorkLocations for CompanyId ", ex);
             }
         }
 
@@ -131,7 +132,7 @@ namespace HIT.BLL.Services
         {
             try
             {
-                var list = await GetAllAsync(companyId);
+                var list = await GetAllAsync();
                 return ExcelHelper.ExportToExcel(list, "WorkLocations");
             }
             catch (Exception ex)

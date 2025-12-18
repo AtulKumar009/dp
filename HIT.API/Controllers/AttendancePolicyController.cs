@@ -27,7 +27,7 @@ namespace HIT.API.Controllers
         public async Task<IActionResult> CreateAttendancePolicyAsync([FromBody] AttendancePolicyRequest dto)
         {
             if (dto == null)
-                return BadRequest(new { Message = "Invalid request body." });
+                return BadRequest(new { Status = 400, Message = "Invalid request body." });
 
             try
             {
@@ -45,7 +45,12 @@ namespace HIT.API.Controllers
             catch (UserFriendlyException ex)
             {
                 _logger.LogWarning(ex, "User-friendly error occurred.");
-                return StatusCode(ex.StatusCode, new { Status = ex.StatusCode, Message = ex.Message });
+
+                return StatusCode(ex.StatusCode, new
+                {
+                    Status = ex.StatusCode,
+                    Message = ex.Message
+                });
             }
             catch (Exception ex)
             {
@@ -53,14 +58,13 @@ namespace HIT.API.Controllers
                 return StatusCode(500, new
                 {
                     Status = 500,
-                    Message = "Something went wrong while creating the attendance policy. Please try again.",
+                    Message = "Something went wrong while creating the attendance policy. Please try again."
                 });
             }
         }
 
 
-        // --------------------------------------------------------------
-        // GET ALL POLICIES
+
         // --------------------------------------------------------------
         [HttpGet("GetAll")]
         public async Task<IActionResult> GetAllAttendancePoliciesAsync()
@@ -84,15 +88,24 @@ namespace HIT.API.Controllers
             catch (UserFriendlyException ex)
             {
                 _logger.LogWarning(ex, "User-friendly error occurred.");
-                return StatusCode(ex.StatusCode, new { Status = ex.StatusCode, Message = ex.Message });
+
+                // Return exact message from the exception
+                return BadRequest(new
+                {
+                    Status = ex.StatusCode,  // usually 400
+                    Message = ex.Message     // exact user-friendly message
+                });
             }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Unexpected error fetching policies.");
+
+                // Include inner exception message optionally for debugging
                 return StatusCode(500, new
                 {
                     Status = 500,
                     Message = "Unable to fetch attendance policies at this moment.",
+                    Details = ex.InnerException?.Message ?? ex.Message
                 });
             }
         }
@@ -123,7 +136,11 @@ namespace HIT.API.Controllers
             catch (UserFriendlyException ex)
             {
                 _logger.LogWarning(ex, "User-friendly error occurred.");
-                return StatusCode(ex.StatusCode, new { Status = ex.StatusCode, Message = ex.Message });
+                return BadRequest(new
+                {
+                    Status = ex.StatusCode,   // Usually 400
+                    Message = ex.Message      // Exact user-friendly error
+                });
             }
             catch (Exception ex)
             {
@@ -132,10 +149,10 @@ namespace HIT.API.Controllers
                 {
                     Status = 500,
                     Message = "Something went wrong while fetching employee policies.",
+                    Details = ex.InnerException?.Message ?? ex.Message // optional for debugging
                 });
             }
         }
-
 
         // --------------------------------------------------------------
         // GET EMPLOYEE POLICY LIST
@@ -149,7 +166,7 @@ namespace HIT.API.Controllers
 
                 var result = await _attendancePolicyService.GetEmployeePolicyListAsync();
 
-                if (!result.Any())
+                if (result == null || !result.Any())
                     return NotFound(new { Status = 404, Message = "No employee-policy mappings found." });
 
                 return Ok(new
@@ -162,7 +179,11 @@ namespace HIT.API.Controllers
             catch (UserFriendlyException ex)
             {
                 _logger.LogWarning(ex, "User-friendly error occurred.");
-                return StatusCode(ex.StatusCode, new { Status = ex.StatusCode, Message = ex.Message });
+                return BadRequest(new
+                {
+                    Status = ex.StatusCode, // Typically 400
+                    Message = ex.Message    // Exact user-friendly error
+                });
             }
             catch (Exception ex)
             {
@@ -171,11 +192,10 @@ namespace HIT.API.Controllers
                 {
                     Status = 500,
                     Message = "Unable to fetch employee-policy mappings. Please try again.",
+                    Details = ex.InnerException?.Message ?? ex.Message // Optional for debugging
                 });
             }
         }
-
-
         // --------------------------------------------------------------
         // UPDATE POLICY
         // --------------------------------------------------------------
@@ -185,7 +205,7 @@ namespace HIT.API.Controllers
             [FromBody] AttendancePolicyUpdateRequest dto)
         {
             if (dto == null)
-                return BadRequest(new { Message = "Invalid request body." });
+                return BadRequest(new { Status = 400, Message = "Invalid request body." });
 
             try
             {
@@ -197,13 +217,17 @@ namespace HIT.API.Controllers
                 {
                     Status = 200,
                     Message = "Attendance Policy updated successfully.",
-                    Updated = updated
+                    Data = updated
                 });
             }
             catch (UserFriendlyException ex)
             {
                 _logger.LogWarning(ex, "User-friendly error occurred.");
-                return StatusCode(ex.StatusCode, new { Status = ex.StatusCode, Message = ex.Message });
+                return BadRequest(new
+                {
+                    Status = ex.StatusCode,  // Typically 400
+                    Message = ex.Message     // Clear user-friendly error
+                });
             }
             catch (Exception ex)
             {
@@ -212,8 +236,10 @@ namespace HIT.API.Controllers
                 {
                     Status = 500,
                     Message = "Something went wrong while updating the attendance policy.",
+                    Details = ex.InnerException?.Message ?? ex.Message // Optional debug info
                 });
             }
         }
+
     }
 }

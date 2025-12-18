@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
+using static HIT.BLL.Services.SalaryCalculation.CalculatedSalaryService;
 
 namespace HIT.BLL.Services.SalaryCalculation
 {
@@ -17,6 +18,8 @@ namespace HIT.BLL.Services.SalaryCalculation
         Task<bool> UpdateEmployeeESIC(int calculatedSalaryId, decimal esicAmount);
         Task<List<CalculatedSalaryResponse>> GetCalculatedSalaryByEmployeeIdAsync(int employeeId);
         Task<bool> UpdateEmployeePF(int calculatedSalaryId, decimal pfAmount);
+
+        Task<List<CalculatedSalaryStatusResponse>> CalculateSalaryFromAttendanceAsync(int month, int year);
 
 
 

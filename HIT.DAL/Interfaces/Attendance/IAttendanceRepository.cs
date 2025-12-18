@@ -18,6 +18,10 @@ namespace HIT.DAL.Interfaces.Attendance
         Task<List<EmployeeAttendance>> GetAttendancesByEmployeeIdAndDateAsync(int employeeId, DateTime dateTime, int companyId);
         Task<int> GetPunchCountByEmployeeIdAndDateAsync(int employeeId, DateTime date, int companyId);
         Task<List<EmployeeAttendance>> GetAllAttendancesByCompanyAsync(int companyId);
+        Task<int> SaveMonthlyAttendanceSummaryAsync(MonthlyAttendanceSummary model, int companyId);
+        Task<List<MonthlyAttendanceSummary>> GetAllMonthlyAttendanceSummariesAsync(int companyId);
+        Task<int> UpdateMonthlyAttendanceSummaryAsync(MonthlyAttendanceSummary model);
+
 
     }
 }

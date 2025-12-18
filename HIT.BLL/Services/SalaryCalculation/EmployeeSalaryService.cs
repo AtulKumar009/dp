@@ -264,97 +264,185 @@ namespace HIT.BLL.Services.SalaryCalculation
             {
                 var salaries = await GetAllEmployeeSalariesAsync();
 
-                var exportData = salaries.Select(s => new EmployeeSalaryExportDto1
+                var exportData = salaries.Select(s => new EmployeeSalaryExportDto
                 {
-                   
-                    
                     EmployeeCode = s.EmployeeCode,
                     EmployeeName = s.EmployeeName,
+
                     BasicSalary = s.BasicSalary,
                     HRA = s.HRA,
                     ConveyanceAllowance = s.ConveyanceAllowance,
                     FixedAllowance = s.FixedAllowance,
                     Bonus = s.Bonus,
                     Arrears = s.Arrears,
+                    SpecialAllowance = s.SpecialAllowance,
+
                     OvertimeRate = s.OvertimeRate,
                     LeaveEncashment = s.LeaveEncashment,
-                    SpecialAllowance = s.SpecialAllowance,
+
                     PFEmployee = s.PFEmployee,
                     ESICEmployee = s.ESICEmployee,
                     ProfessionalTax = s.ProfessionalTax,
                     TDS = s.TDS,
                     LoanRepayment = s.LoanRepayment,
                     OtherDeductions = s.OtherDeductions,
+
                     GrossEarnings = s.GrossEarnings,
                     TotalDeductions = s.TotalDeductions,
                     NetSalary = s.NetSalary,
                     CTC = s.CTC
                 }).ToList();
 
-                return ExcelHelper.ExportToExcel(exportData, "EmployeeSalaries");
+                return ExcelHelper.ExportToExcel(exportData, "Payroll_Report");
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Error exporting employee salaries to Excel.");
+                _logger.LogError(ex, "Error exporting payroll report.");
                 throw;
             }
         }
-        public async Task<int> ImportEmployeeSalariesFromExcelAsync(IFormFile file)
+        public async Task<SalaryImportResult> ImportEmployeeSalariesFromExcelAsync(IFormFile file)
         {
-            if (file == null || file.Length == 0)
-                throw new ArgumentException("Excel file is empty.");
+            var result = new SalaryImportResult();
 
-            int companyId = GetCurrentCompanyId();
-            int userId = GetCurrentUserId();
-
-            using var stream = file.OpenReadStream();
-
-            var importedData = ExcelHelper.ImportFromExcel<EmployeeSalaryImportDto1>(stream);
-
-            var allEmployees = await _employeeService.GetAllAsync();
-            var employeeMap = allEmployees.ToDictionary(e => e.EmployeeCode, StringComparer.OrdinalIgnoreCase);
-
-            var salaryRequests = new List<EmployeeSalarySystemRequest>();
-
-            foreach (var s in importedData)
+            try
             {
-                if (!employeeMap.TryGetValue(s.EmployeeCode, out var employee))
+                if (file == null || file.Length == 0)
+                    throw new Exception("Please upload a valid Excel file.");
+
+                int companyId = GetCurrentCompanyId();
+                int userId = GetCurrentUserId();
+
+                using var stream = file.OpenReadStream();
+
+                var importedData =
+                    ExcelHelper.ImportFromExcel<EmployeeSalaryImportDto>(stream);
+
+                result.TotalRows = importedData.Count;
+
+                var allEmployees = await _employeeService.GetAllAsync();
+                var employeeMap = allEmployees.ToDictionary(
+                    e => e.EmployeeCode,
+                    StringComparer.OrdinalIgnoreCase
+                );
+
+                var salaryRequests = new List<EmployeeSalarySystemRequest>();
+
+                foreach (var row in importedData)
                 {
-                    throw new Exception($"Employee with code '{s.EmployeeCode}' not found.");
+                    try
+                    {
+                        // -----------------------------
+                        // Basic validation
+                        // -----------------------------
+                        if (string.IsNullOrWhiteSpace(row.EmployeeCode))
+                            throw new Exception("EmployeeCode is missing.");
+
+                        if (!employeeMap.TryGetValue(row.EmployeeCode, out var employee))
+                            throw new Exception($"Employee not found.");
+
+                        if (row.BasicSalary < 0)
+                            throw new Exception("Basic Salary cannot be negative.");
+
+                        // -----------------------------
+                        // Map input → system entity
+                        // -----------------------------
+                        var systemEntity = MapToEntity(
+                            new EmployeeSalarySystemRequest
+                            {
+                                EmployeeId = employee.Id,
+                                EmployeeCode = row.EmployeeCode,
+                                EmployeeName = row.EmployeeName,
+
+                                BasicSalary = row.BasicSalary,
+                                HRA = row.HRA,
+                                ConveyanceAllowance = row.ConveyanceAllowance,
+                                FixedAllowance = row.FixedAllowance,
+                                Bonus = row.Bonus,
+                                Arrears = row.Arrears,
+                                OvertimeRate = row.OvertimeRate,
+                                LeaveEncashment = row.LeaveEncashment,
+                                SpecialAllowance = row.SpecialAllowance,
+
+                                PFEmployee = row.PFEmployee,
+                                ESICEmployee = row.ESICEmployee,
+                                ProfessionalTax = row.ProfessionalTax,
+                                TDS = row.TDS,
+                                LoanRepayment = row.LoanRepayment,
+                                OtherDeductions = row.OtherDeductions
+                            },
+                            companyId,
+                            userId
+                        );
+
+                        // -----------------------------
+                        // System calculation (ONLY HERE)
+                        // -----------------------------
+                        CalculateSalary(systemEntity);
+
+                        salaryRequests.Add(
+                            MapEntityToSystemRequest(systemEntity)
+                        );
+
+                        result.SuccessCount++;
+                    }
+                    catch (Exception rowEx)
+                    {
+                        result.FailedCount++;
+
+                        var userMessage =
+                            $"Employee {row.EmployeeCode}: {rowEx.Message}";
+
+                        result.Errors.Add(userMessage);
+
+                        // Full technical log (for you)
+                        _logger.LogError(rowEx,
+                            "Salary import failed for EmployeeCode={Code}",
+                            row.EmployeeCode);
+                    }
                 }
 
-                var entity = MapToEntity(new EmployeeSalarySystemRequest
-                {
-                    EmployeeId = employee.Id,
-                    EmployeeCode = s.EmployeeCode,
-                    EmployeeName = s.EmployeeName,
-                    BasicSalary = s.BasicSalary,
-                    HRA = s.HRA,
-                    ConveyanceAllowance = s.ConveyanceAllowance,
-                    FixedAllowance = s.FixedAllowance,
-                    Bonus = s.Bonus,
-                    Arrears = s.Arrears,
-                    OvertimeRate = s.OvertimeRate,
-                    LeaveEncashment = s.LeaveEncashment,
-                    SpecialAllowance = s.SpecialAllowance,
-                    PFEmployee = s.PFEmployee,
-                    ESICEmployee = s.ESICEmployee,
-                    ProfessionalTax = s.ProfessionalTax,
-                    TDS = s.TDS,
-                    LoanRepayment = s.LoanRepayment,
-                    OtherDeductions = s.OtherDeductions
-                }, companyId, userId);
+                // -----------------------------
+                // Bulk DB operation (only valid rows)
+                // -----------------------------
+                if (salaryRequests.Any())
+                    await BulkInsertOrUpdateSystemAsync(salaryRequests);
 
-                CalculateSalary(entity);
-
-                salaryRequests.Add(MapEntityToSystemRequest(entity));
+                return result;
             }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Salary import failed.");
 
-            // Perform bulk insert/update
-            await BulkInsertOrUpdateSystemAsync(salaryRequests);
+                // User-safe top-level error
+                result.Errors.Add(
+                    "Salary import failed due to an unexpected error. Please contact support."
+                );
 
-            // Return the number of salaries processed
-            return salaryRequests.Count;
+                return result;
+            }
+        }
+
+        public class SalaryImportResult
+        {
+            public int TotalRows { get; set; }
+            public int SuccessCount { get; set; }
+            public int FailedCount { get; set; }
+            public List<string> Errors { get; set; } = new();
+        }
+        private void ValidateImportRow(EmployeeSalaryImportDto s)
+        {
+            if (string.IsNullOrWhiteSpace(s.EmployeeCode))
+                throw new Exception("EmployeeCode is required.");
+
+            if (s.BasicSalary < 0)
+                throw new Exception($"Invalid BasicSalary for {s.EmployeeCode}");
+
+            if (s.HRA < 0 || s.FixedAllowance < 0 || s.Bonus < 0)
+                throw new Exception($"Negative earning values for {s.EmployeeCode}");
+
+            if (s.PFEmployee < 0 || s.TDS < 0)
+                throw new Exception($"Negative deductions for {s.EmployeeCode}");
         }
         public async Task<int> BulkInsertOrUpdateSystemAsync(IEnumerable<EmployeeSalarySystemRequest> salaries)
         {

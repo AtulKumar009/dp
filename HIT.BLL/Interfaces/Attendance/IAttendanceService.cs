@@ -1,6 +1,8 @@
 ﻿using HIT.Common.DTOs.Attendance;
+using HIT.DAL.Models.Attendance;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using static HIT.BLL.Services.Attendance.AttendanceService;
 
 namespace HIT.BLL.Interfaces.Attendance
 {
@@ -32,7 +34,10 @@ namespace HIT.BLL.Interfaces.Attendance
         Task<int> GetPunchCountByEmployeeIdAndDateAsync(int employeeId, DateTime date);
         Task<byte[]> ExportAttendanceToExcelAsync();
         Task<int> ImportAttendanceFromExcelAsync(Stream fileStream);
-
+        Task<MonthlyAttendanceSummaryResponse> SaveMonthlySummaryAsync(MonthlyAttendanceSummaryRequest request);
+        Task<byte[]> ExportMonthlySummaryToExcelAsync();
+         Task<MonthlySummaryImportResult> ImportMonthlySummaryFromExcelAsync(Stream fileStream);
+        Task<List<MonthlyAttendanceSummary>> GetAllMonthlyAttendanceSummariesAsync();
 
     }
 }

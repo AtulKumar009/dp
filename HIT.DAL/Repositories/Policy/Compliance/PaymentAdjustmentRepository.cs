@@ -11,14 +11,19 @@ namespace HIT.DAL.Repositories.Policy.Compliance
     {
         public async Task<int> CreatePaymentAdjustmentAsync(PaymentAdjustmentMaster model)
         {
+            if (model == null)
+                throw new ArgumentNullException(nameof(model));
+
             try
             {
                 using var connection = DbContextHelper.GetConnection();
                 var parameters = new DynamicParameters();
 
+                // 🔹 Add CompanyId
+                parameters.Add("@CompanyId", model.CompanyId);
+
                 parameters.Add("@PaymentType", model.PaymentType);
                 parameters.Add("@ComplianceId", model.ComplianceId);
-                parameters.Add("@OTRateSlabId", model.OTRateSlabId);
                 parameters.Add("@MaxAllowedAmount", model.MaxAllowedAmount);
                 parameters.Add("@IsActive", model.IsActive);
                 parameters.Add("@IsUserSelectable", model.IsUserSelectable);
@@ -36,44 +41,50 @@ namespace HIT.DAL.Repositories.Policy.Compliance
                 parameters.Add("@CreatedDate", DateTime.UtcNow);
 
                 var sql = @"
-                INSERT INTO PaymentAdjustmentMaster
-                (
-                    PaymentType, ComplianceId, OTRateSlabId,MaxAllowedAmount,
-                    IsActive, IsUserSelectable, Description, CalculationFormula, AdditionalMetadataJson,
-                    ExecutionOrder, PaymentCalculationType, IsTaxable, IsRecurring,
-                    EffectiveFrom, EffectiveTo, LinkedPaymentAdjustmentId,
-                    CreatedBy, CreatedDate
-                )
-                VALUES
-                (
-                    @PaymentType, @ComplianceId, @OTRateSlabId, @MaxAllowedAmount,
-                    @IsActive, @IsUserSelectable, @Description, @CalculationFormula, @AdditionalMetadataJson,
-                    @ExecutionOrder, @PaymentCalculationType, @IsTaxable, @IsRecurring,
-                    @EffectiveFrom, @EffectiveTo, @LinkedPaymentAdjustmentId,
-                    @CreatedBy, @CreatedDate
-                );
-                SELECT CAST(SCOPE_IDENTITY() as int);";  
+        INSERT INTO PaymentAdjustmentMaster
+        (
+            CompanyId,
+            PaymentType, ComplianceId, MaxAllowedAmount,
+            IsActive, IsUserSelectable, Description, CalculationFormula, AdditionalMetadataJson,
+            ExecutionOrder, PaymentCalculationType, IsTaxable, IsRecurring,
+            EffectiveFrom, EffectiveTo, LinkedPaymentAdjustmentId,
+            CreatedBy, CreatedDate
+        )
+        VALUES
+        (
+            @CompanyId,
+            @PaymentType, @ComplianceId, @MaxAllowedAmount,
+            @IsActive, @IsUserSelectable, @Description, @CalculationFormula, @AdditionalMetadataJson,
+            @ExecutionOrder, @PaymentCalculationType, @IsTaxable, @IsRecurring,
+            @EffectiveFrom, @EffectiveTo, @LinkedPaymentAdjustmentId,
+            @CreatedBy, @CreatedDate
+        );
+        SELECT CAST(SCOPE_IDENTITY() as int);";
 
                 var newId = await connection.QuerySingleAsync<int>(sql, parameters);
                 return newId;
             }
             catch (Exception ex)
             {
-                
+                // 📌 Wrap exception with context
                 throw new Exception("Error while creating Payment Adjustment", ex);
             }
         }
-
         public async Task<(int Id, string Status)> UpdatePaymentAdjustmentAsync(PaymentAdjustmentMaster model)
         {
+            if (model == null)
+                throw new ArgumentNullException(nameof(model));
+
             try
             {
                 using var connection = DbContextHelper.GetConnection();
                 var parameters = new DynamicParameters();
+
+                // Add CompanyId for SaaS
+                parameters.Add("@CompanyId", model.CompanyId);
                 parameters.Add("@PaymentAdjustmentId", model.PaymentAdjustmentId);
                 parameters.Add("@PaymentType", model.PaymentType);
                 parameters.Add("@ComplianceId", model.ComplianceId);
-                parameters.Add("@OTRateSlabId", model.OTRateSlabId);
                 parameters.Add("@MaxAllowedAmount", model.MaxAllowedAmount);
                 parameters.Add("@IsActive", model.IsActive);
                 parameters.Add("@IsUserSelectable", model.IsUserSelectable);
@@ -88,60 +99,37 @@ namespace HIT.DAL.Repositories.Policy.Compliance
                 parameters.Add("@EffectiveTo", model.EffectiveTo);
                 parameters.Add("@LinkedPaymentAdjustmentId", model.LinkedPaymentAdjustmentId);
                 parameters.Add("@UpdatedBy", model.UpdatedBy);
-                parameters.Add("@UpdatedAt", DateTime.UtcNow);
+                parameters.Add("@UpdatedDate", DateTime.UtcNow);
+
                 var sql = @"
-                    UPDATE PaymentAdjustmentMaster
-                    SET 
-                        PaymentType = @PaymentType,
-                        ComplianceId = @ComplianceId,
-                        OTRateSlabId = @OTRateSlabId,
-                        
-                        MaxAllowedAmount = @MaxAllowedAmount,
-                        IsActive = @IsActive,
-                        IsUserSelectable = @IsUserSelectable,
-                        Description = @Description,
-                        CalculationFormula = @CalculationFormula,
-                        AdditionalMetadataJson = @AdditionalMetadataJson,
-                        ExecutionOrder = @ExecutionOrder,
-                        PaymentCalculationType = @PaymentCalculationType,
-                        IsTaxable = @IsTaxable,
-                        IsRecurring = @IsRecurring,
-                        EffectiveFrom = @EffectiveFrom,
-                        EffectiveTo = @EffectiveTo,
-                        LinkedPaymentAdjustmentId = @LinkedPaymentAdjustmentId,
-                        UpdatedBy = @UpdatedBy,
-                        UpdatedDate = @UpdatedAt
-                    WHERE PaymentAdjustmentId = @PaymentAdjustmentId;
-                    SELECT @PaymentAdjustmentId AS Id, 'Updated' AS Status;";
+            UPDATE PaymentAdjustmentMaster
+            SET 
+                PaymentType = @PaymentType,
+                ComplianceId = @ComplianceId,
+                MaxAllowedAmount = @MaxAllowedAmount,
+                IsActive = @IsActive,
+                IsUserSelectable = @IsUserSelectable,
+                Description = @Description,
+                CalculationFormula = @CalculationFormula,
+                AdditionalMetadataJson = @AdditionalMetadataJson,
+                ExecutionOrder = @ExecutionOrder,
+                PaymentCalculationType = @PaymentCalculationType,
+                IsTaxable = @IsTaxable,
+                IsRecurring = @IsRecurring,
+                EffectiveFrom = @EffectiveFrom,
+                EffectiveTo = @EffectiveTo,
+                LinkedPaymentAdjustmentId = @LinkedPaymentAdjustmentId,
+                UpdatedBy = @UpdatedBy,
+                UpdatedDate = @UpdatedDate
+            WHERE PaymentAdjustmentId = @PaymentAdjustmentId
+              AND CompanyId = @CompanyId;
+
+            SELECT @PaymentAdjustmentId AS Id, 
+                   CASE WHEN @@ROWCOUNT = 0 THEN 'NOT_FOUND' ELSE 'UPDATED' END AS Status;
+        ";
+
                 var result = await connection.QuerySingleAsync<(int Id, string Status)>(sql, parameters);
                 return result;
-
-            }
-            catch (Exception ex)
-            {
-                throw new Exception("Error while updating Payment Adjustment", ex);
-            }
-
-        }
-
-        public async Task<IEnumerable<PaymentAdjustmentMaster>> GetAllPaymentAdjustmentAsync()
-        {
-            try
-            {
-                using var connection  = DbContextHelper.GetConnection();
-                var sql = @"SELECT 
-                PaymentAdjustmentId,  PaymentType, ComplianceId, OTRateSlabId, MaxAllowedAmount,
-                    IsActive, IsUserSelectable, Description, CalculationFormula, AdditionalMetadataJson,
-                    ExecutionOrder, PaymentCalculationType, IsTaxable, IsRecurring,
-                    EffectiveFrom, EffectiveTo, LinkedPaymentAdjustmentId,
-                    CreatedBy, CreatedDate , UpdatedBy , UpdatedDate
-                FROM PaymentAdjustmentMaster
-                ORDER BY CreatedDate Desc
-    
-                ";
-
-                return await connection.QueryAsync<PaymentAdjustmentMaster>(sql);
-
             }
             catch (Exception ex)
             {
@@ -149,28 +137,61 @@ namespace HIT.DAL.Repositories.Policy.Compliance
             }
         }
 
-        public async Task<PaymentAdjustmentMaster> GetPaymentAdjustmentByIdAsync(int id)
+        public async Task<IEnumerable<PaymentAdjustmentMaster>> GetAllPaymentAdjustmentAsync(int companyId)
         {
+            if (companyId <= 0)
+                throw new ArgumentException("Invalid company ID.", nameof(companyId));
+
             try
             {
                 using var connection = DbContextHelper.GetConnection();
-                var sql = @"SELECT 
-                PaymentAdjustmentId,  PaymentType, ComplianceId, OTRateSlabId,  MaxAllowedAmount,
-                    IsActive, IsUserSelectable, Description, CalculationFormula, AdditionalMetadataJson,
-                    ExecutionOrder, PaymentCalculationType, IsTaxable, IsRecurring,
-                    EffectiveFrom, EffectiveTo, LinkedPaymentAdjustmentId,
-                    CreatedBy, CreatedDate , UpdatedBy , UpdatedDate
-                FROM PaymentAdjustmentMaster
-                WHERE PaymentAdjustmentId = @Id
-    
-                ";
+                var sql = @"
+            SELECT 
+                PaymentAdjustmentId, PaymentType, ComplianceId, CompanyId, MaxAllowedAmount,
+                IsActive, IsUserSelectable, Description, CalculationFormula, AdditionalMetadataJson,
+                ExecutionOrder, PaymentCalculationType, IsTaxable, IsRecurring,
+                EffectiveFrom, EffectiveTo, LinkedPaymentAdjustmentId,
+                CreatedBy, CreatedDate, UpdatedBy, UpdatedDate
+            FROM PaymentAdjustmentMaster
+            WHERE CompanyId = @CompanyId
+            ORDER BY CreatedDate DESC
+        ";
 
-                return await connection.QueryFirstOrDefaultAsync<PaymentAdjustmentMaster>(sql , new  { Id =id});
-
+                var result = await connection.QueryAsync<PaymentAdjustmentMaster>(sql, new { CompanyId = companyId });
+                return result ?? Enumerable.Empty<PaymentAdjustmentMaster>();
             }
             catch (Exception ex)
             {
-                throw new Exception("Error while updating Payment Adjustment", ex);
+                throw new Exception("Error while fetching Payment Adjustments", ex);
+            }
+        }
+        public async Task<PaymentAdjustmentMaster> GetPaymentAdjustmentByIdAsync(int id, int companyId)
+        {
+            if (id <= 0) throw new ArgumentException("Invalid PaymentAdjustmentId.", nameof(id));
+            if (companyId <= 0) throw new ArgumentException("Invalid CompanyId.", nameof(companyId));
+
+            try
+            {
+                using var connection = DbContextHelper.GetConnection();
+                var sql = @"
+            SELECT 
+                PaymentAdjustmentId, PaymentType, ComplianceId, CompanyId, MaxAllowedAmount,
+                IsActive, IsUserSelectable, Description, CalculationFormula, AdditionalMetadataJson,
+                ExecutionOrder, PaymentCalculationType, IsTaxable, IsRecurring,
+                EffectiveFrom, EffectiveTo, LinkedPaymentAdjustmentId,
+                CreatedBy, CreatedDate, UpdatedBy, UpdatedDate
+            FROM PaymentAdjustmentMaster
+            WHERE PaymentAdjustmentId = @PaymentAdjustmentId AND CompanyId = @CompanyId
+        ";
+
+                var result = await connection.QuerySingleOrDefaultAsync<PaymentAdjustmentMaster>(
+                    sql, new { PaymentAdjustmentId = id, CompanyId = companyId });
+
+                return result; // can be null if not found
+            }
+            catch (Exception ex)
+            {
+                throw new Exception($"Error fetching Payment Adjustment with ID {id}", ex);
             }
         }
 

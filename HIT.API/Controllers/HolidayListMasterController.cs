@@ -83,5 +83,61 @@ namespace HIT.API.Controllers
                 return StatusCode(500, new { success = false, message = "Error occurred while deleting holiday.", error = ex.Message });
             }
         }
+        // ✅ Export all holidays to Excel
+        [HttpGet("export")]
+        public async Task<IActionResult> ExportHolidays()
+        {
+            try
+            {
+                var excelData = await _holidayService.ExportHolidaysToExcelAsync();
+                return File(excelData,
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    "Holidays.xlsx");
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new
+                {
+                    success = false,
+                    message = "Error occurred while exporting holidays.",
+                    error = ex.Message
+                });
+            }
+        }
+
+        // ✅ Import holidays from uploaded Excel file
+        [HttpPost("import-holiday")]
+        [Consumes("multipart/form-data")]
+
+        public async Task<IActionResult> ImportHolidays(IFormFile file)
+        {
+            if (file == null || file.Length == 0)
+                return BadRequest(new { success = false, message = "No file uploaded." });
+
+            try
+            {
+                using var stream = new MemoryStream();
+                await file.CopyToAsync(stream);
+                stream.Position = 0;
+
+                var importedHolidays = await _holidayService.ImportHolidaysFromExcelAsync(stream);
+
+                return Ok(new
+                {
+                    success = true,
+                    message = $"Imported {importedHolidays.Count} holidays successfully.",
+                    data = importedHolidays
+                });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new
+                {
+                    success = false,
+                    message = "Error occurred while importing holidays.",
+                    error = ex.Message
+                });
+            }
+        }
     }
 }

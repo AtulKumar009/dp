@@ -672,7 +672,48 @@ namespace HIT.DAL.Repositories
                 throw;
             }
         }
+        public async Task<EmployeeLogin?> GetEmployeeLoginAsync(int employeeId)
+        {
+            try
+            {
+                using var conn = new SqlConnection(_connectionString);
+                await conn.OpenAsync();
 
+                var query = @"
+            SELECT TOP 1 *
+            FROM EmployeeLogins
+            WHERE EmployeeId = @EmployeeId
+            ORDER BY CreatedAt DESC;
+        ";
+
+                using var cmd = new SqlCommand(query, conn);
+                cmd.Parameters.Add("@EmployeeId", SqlDbType.Int).Value = employeeId;
+
+                using var reader = await cmd.ExecuteReaderAsync();
+
+                if (!reader.HasRows)
+                    return null;
+
+                await reader.ReadAsync();
+
+                return new EmployeeLogin
+                {
+                    Id = Convert.ToInt32(reader["Id"]),               
+                    EmployeeId = Convert.ToInt32(reader["EmployeeId"]),
+                    FullName = reader["FullName"]?.ToString(),
+                    Email = reader["Email"]?.ToString(),
+                    PasswordHash = reader["PasswordHash"]?.ToString(),
+                    CompanyId = Convert.ToInt32(reader["CompanyId"]),
+                    IsActive = Convert.ToBoolean(reader["IsActive"]),
+                    CreatedAt = Convert.ToDateTime(reader["CreatedAt"])
+                };
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[ERROR] GetEmployeeLoginAsync failed: {ex.Message}");
+                throw;
+            }
+        }
         public async Task<string> GetEmployeeNameByIdAsync(int employeeId)
         {
             try

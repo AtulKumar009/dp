@@ -1,11 +1,15 @@
-﻿using HIT.BLL.Interfaces.ShiftMapping;
+﻿using HIT.BLL.Interfaces;
+using HIT.BLL.Interfaces.ShiftMapping;
+using HIT.Common.DTOs.Shift;
 using HIT.Common.DTOs.ShiftMapping;
+using HIT.Common.Helpers;
 using HIT.Common.Interfaces;
 using HIT.DAL.Interfaces.ShiftMapping;
 using HIT.DAL.Models;
 using Microsoft.AspNetCore.Http;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Security.Claims;
 using System.Text;
@@ -16,15 +20,21 @@ namespace HIT.BLL.Services.ShiftMapping
     public class EmployeeShiftMappingService : IEmployeeShiftMappingService
     {
         private readonly IEmployeeShiftMappingRepository _repository;
+        private readonly IEmployeeService _employeeService;
+        private readonly IShiftService _shiftService;
         private readonly IHttpContextAccessor _httpContextAccessor;
         private readonly ITokenHelper _tokenHelper;
 
         public EmployeeShiftMappingService(
             IEmployeeShiftMappingRepository repository,
+            IEmployeeService employeeService,
+            IShiftService shiftService,
             IHttpContextAccessor httpContextAccessor,
             ITokenHelper tokenHelper)
         {
             _repository = repository;
+            _employeeService = employeeService;
+            _shiftService = shiftService;
             _httpContextAccessor = httpContextAccessor;
             _tokenHelper = tokenHelper;
         }
@@ -114,6 +124,147 @@ namespace HIT.BLL.Services.ShiftMapping
                 EffectiveTo = mapping.EffectiveTo,
                 CompanyId = mapping.CompanyId
             };
+        }
+
+
+        public async Task<byte[]> ExportShiftMappingsAsync()
+        {
+            try
+            {
+                int companyId = GetCurrentCompanyId();
+
+                // Load everything ONCE
+                var mappings = await _repository.GetAllAsync(companyId);
+                var employees = await _employeeService.GetAllAsync();
+                var shifts = await _shiftService.GetAllShiftAsync();
+
+                // Convert employees & shifts to lookup dictionaries
+                var empLookup = employees.ToDictionary(e => e.Id, e => e);
+                var shiftLookup = shifts.ToDictionary(s => s.Id, s => s);
+
+                var exportList = new List<EmployeeShiftMappingExportDto>();
+
+                foreach (var m in mappings)
+                {
+                    // Skip missing employees
+                    if (!empLookup.TryGetValue(m.EmployeeId, out var emp))
+                        continue;
+
+                    // Skip missing shifts
+                    if (!shiftLookup.TryGetValue(m.ShiftId, out var shift))
+                        continue;
+
+                    exportList.Add(new EmployeeShiftMappingExportDto
+                    {
+                        EmployeeCode = emp.EmployeeCode,
+                        EmployeeName = emp.FullName,
+                        ShiftName = shift.ShiftName,
+                        EffectiveFrom = m.EffectiveFrom,
+                        EffectiveTo = m.EffectiveTo
+                    });
+                }
+
+                return ExcelHelper.ExportToExcel(exportList, "ShiftMappings");
+            }
+            catch (Exception ex)
+            {
+                throw new Exception(
+                    $"Failed to export shift mappings. Reason: {ex.Message}",
+                    ex
+                );
+            }
+        }
+
+
+        public async Task<ShiftMappingImportResult> ImportShiftMappingsAsync(Stream fileStream)
+        {
+            int companyId = GetCurrentCompanyId();
+            int userId = GetCurrentUserId();
+
+            var importedRows = ExcelHelper.ImportFromExcel<EmployeeShiftMappingImportDto>(fileStream);
+
+            var employees = await _employeeService.GetAllAsync();
+            var shifts = await _shiftService.GetAllShiftAsync();
+
+            var result = new ShiftMappingImportResult
+            {
+                TotalRows = importedRows.Count
+            };
+
+            int rowNumber = 1;
+
+            foreach (var row in importedRows)
+            {
+                rowNumber++;
+
+                try
+                {
+                    var emp = employees.FirstOrDefault(e =>
+                        e.EmployeeCode?.Trim()
+                            .Equals(row.EmployeeCode?.Trim(), StringComparison.OrdinalIgnoreCase) == true);
+
+                    if (emp == null)
+                        throw new Exception($"EmployeeCode '{row.EmployeeCode}' not found.");
+
+                    var shift = shifts.FirstOrDefault(s =>
+                        s.ShiftName?.Trim()
+                            .Equals(row.ShiftName?.Trim(), StringComparison.OrdinalIgnoreCase) == true);
+
+                    if (shift == null)
+                        throw new Exception($"Shift '{row.ShiftName}' not found.");
+
+                    int mappingId = await _repository.AssignShiftToEmployeeAsync(
+                        emp.Id,
+                        shift.Id,
+                        companyId,
+                        userId,
+                        row.EffectiveFrom,
+                        row.EffectiveTo
+                    );
+
+                    var saved = await _repository.GetByIdAsync(mappingId);
+
+                    result.ImportedMappings.Add(MapToResponse(saved));
+                    result.ImportedRows++;
+                }
+                catch (Exception ex)
+                {
+                    result.Errors.Add(new ShiftMappingImportError
+                    {
+                        RowNumber = rowNumber,
+                        EmployeeCode = row.EmployeeCode,
+                        Message = ex.Message
+                    });
+                }
+            }
+
+            return result;
+        }
+        public class ShiftMappingImportResult
+        {
+            public int TotalRows { get; set; }
+            public int ImportedRows { get; set; }
+            public int SkippedRows => Errors.Count;
+            public List<EmployeeShiftMappingResponse> ImportedMappings { get; set; } = new();
+            public List<ShiftMappingImportError> Errors { get; set; } = new();
+        }
+
+        public class ShiftMappingImportError
+        {
+            public int RowNumber { get; set; }
+            public string EmployeeCode { get; set; }
+            public string Message { get; set; }
+        }
+        // Helper method
+        private bool TryParseDate(string input, string[] formats, out DateTime value)
+        {
+            return DateTime.TryParseExact(
+                input,
+                formats,
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.None,
+                out value
+            );
         }
 
         private int GetCurrentCompanyId()

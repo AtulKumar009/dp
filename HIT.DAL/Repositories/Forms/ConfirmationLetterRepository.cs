@@ -1,5 +1,6 @@
 ﻿using Dapper;
 using HIT.DAL.Interfaces.Forms;
+using HIT.DAL.Models.Forms;
 using HIT.DAL.Models.Forms.ConfirmationLetterModel;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
@@ -12,86 +13,122 @@ namespace HIT.DAL.Repositories.Forms
 {
     public class ConfirmationLetterRepository : IConfirmationLetterRepository
     {
-        private readonly IConfiguration _configuration;
-        private readonly string _connectionString;
+        private readonly IDbConnection _db;
 
-        public ConfirmationLetterRepository(IConfiguration configuration)
+        public ConfirmationLetterRepository(IDbConnection db)
         {
-            _configuration = configuration;
-            _connectionString = _configuration.GetConnectionString("DefaultConnection");
+            _db = db;
         }
 
-        public async Task<ConfirmationLetter?> GetConfirmationLetterByIdAsync(int confirmationId, int companyId)
+        // ✅ CREATE 
+        public async Task<ConfirmationLetter> AddAsync(
+            ConfirmationLetter entity,
+            IDbTransaction? transaction = null)
         {
-            try
-            {
-                using (var connection = new SqlConnection(_connectionString))
-                {
-                    var query = @"SELECT * 
-                                  FROM ConfirmationLetters
-                                  WHERE ConfirmationId = @ConfirmationId AND CompanyId = @CompanyId";
+            const string confirmationSql = @"
+INSERT INTO ConfirmationLetter
+(
+    EmployeeId,
+    EmployeeName,
+    Email,
+    Designation,
+    DateOfJoining,
+    ConfirmationDate,
+    EmploymentType,
+    Remarks,
+    AuthorizedBy,
+    PdfUrl,
+    CompanyId,
+    CreatedBy,
+    CreatedOn
+)
+VALUES
+(
+    @EmployeeId,
+    @EmployeeName,
+    @Email,
+    @Designation,
+    @DateOfJoining,
+    @ConfirmationDate,
+    @EmploymentType,
+    @Remarks,
+    @AuthorizedBy,
+    @PdfUrl,
+    @CompanyId,
+    @CreatedBy,
+    @CreatedOn
+);
 
-                    return await connection.QueryFirstOrDefaultAsync<ConfirmationLetter>(
-                        query, new { ConfirmationId = confirmationId, CompanyId = companyId });
-                }
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"[ERROR] GetConfirmationLetterByIdAsync failed: {ex.Message}");
-                throw;
-            }
+SELECT CAST(SCOPE_IDENTITY() AS INT);
+";
+
+            entity.ConfirmationId = await _db.ExecuteScalarAsync<int>(
+                confirmationSql, entity, transaction);
+
+            return entity;
         }
 
-        public async Task<List<ConfirmationLetter>> GetAllConfirmationLettersAsync(int companyId)
+        // ✅ GET BY ID 
+        public async Task<ConfirmationLetter?> GetByIdAsync(int id, int companyId)
         {
-            try
-            {
-                using (var connection = new SqlConnection(_connectionString))
-                {
-                    var query = @"SELECT * 
-                                  FROM ConfirmationLetters
-                                  WHERE CompanyId = @CompanyId";
+            const string confirmationSql = @"
+SELECT *
+FROM ConfirmationLetter
+WHERE ConfirmationId = @ConfirmationId
+  AND CompanyId = @CompanyId;
+";
 
-                    var result = await connection.QueryAsync<ConfirmationLetter>(query, new { CompanyId = companyId });
-                    return result.AsList();
-                }
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"[ERROR] GetAllConfirmationLettersAsync failed: {ex.Message}");
-                throw;
-            }
+            var confirmation = await _db.QueryFirstOrDefaultAsync<ConfirmationLetter>(
+                confirmationSql,
+                new { ConfirmationId = id, CompanyId = companyId });
+
+            if (confirmation == null)
+                return null;
+
+            
+            return confirmation;
         }
 
-        public async Task<int> CreateConfirmationLetterAsync(ConfirmationLetter confirmationLetter)
+        // ✅ GET ALL
+        public async Task<List<ConfirmationLetter>> GetAllAsync(int companyId)
         {
-            try
-            {
-                using (var connection = new SqlConnection(_connectionString))
-                {
-                    var query = @"INSERT INTO ConfirmationLetters
-                                  (
-                                    EmployeeId, EmployeeName, Designation, Department, DateOfJoining, ConfirmationDate, 
-                                    EmploymentType, Remarks, IssuedDate, AuthorizedBy, CompanyId, CompanyName,
-                                    CreatedBy, CreatedOn, UpdatedBy, UpdatedOn
-                                  )
-                                  VALUES
-                                  (
-                                    @EmployeeId, @EmployeeName, @Designation, @Department, @DateOfJoining, @ConfirmationDate, 
-                                    @EmploymentType, @Remarks, @IssuedDate, @AuthorizedBy, @CompanyId, @CompanyName,
-                                    @CreatedBy, @CreatedOn, @UpdatedBy, @UpdatedOn
-                                  );
-                                  SELECT CAST(SCOPE_IDENTITY() as int);";
+            const string confirmationSql = @"
+SELECT *
+FROM ConfirmationLetter
+WHERE CompanyId = @CompanyId;
+";
 
-                    var id = await connection.ExecuteScalarAsync<int>(query, confirmationLetter);
-                    return id;
-                }
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"[ERROR] CreateConfirmationLetterAsync failed: {ex.Message}");
-                throw;
-            }
+            var letters = (await _db.QueryAsync<ConfirmationLetter>(
+                confirmationSql,
+                new { CompanyId = companyId }))
+                .AsList();
+
+            if (!letters.Any())
+                return letters;
+
+            
+
+            return letters;
+        }
+
+        // ✅ DELETE 
+        public async Task<bool> DeleteAsync(
+            int id,
+            int companyId,
+            IDbTransaction? transaction = null)
+        {
+            const string sql = @"
+DELETE FROM ConfirmationLetter
+WHERE ConfirmationId = @ConfirmationId
+  AND CompanyId = @CompanyId;
+";
+
+            var rows = await _db.ExecuteAsync(
+                sql,
+                new { ConfirmationId = id, CompanyId = companyId },
+                transaction);
+
+            return rows > 0;
         }
     }
 }

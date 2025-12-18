@@ -1,4 +1,7 @@
-﻿using HIT.BLL.Interfaces.Policy;
+﻿using HIT.BLL.Interfaces;
+using HIT.BLL.Interfaces.Policy;
+using HIT.Common.DTOs.Policy;
+using HIT.Common.Helpers;
 using HIT.Common.Interfaces;
 using HIT.DAL.Interfaces.Policy;
 using HIT.DAL.Models.Policy;
@@ -14,16 +17,19 @@ namespace HIT.BLL.Services.Policy
     public class HolidayListService : IHolidayListService
     {
         private readonly IHolidayListRepository _holidayRepo;
+        private readonly IWorkLocationService _workLocationService;
         private readonly IHttpContextAccessor _httpContextAccessor;
         private readonly ITokenHelper _tokenHelper;
 
         public HolidayListService(
             IHolidayListRepository holidayRepo,
             IHttpContextAccessor httpContextAccessor,
+            IWorkLocationService workLocationService,
             ITokenHelper tokenHelper)
         {
             _holidayRepo = holidayRepo;
             _httpContextAccessor = httpContextAccessor;
+            _workLocationService = workLocationService;
             _tokenHelper = tokenHelper;
         }
 
@@ -154,6 +160,95 @@ namespace HIT.BLL.Services.Policy
                 Console.WriteLine($"[HolidayListService.GetHolidayByDateAsync] ERROR: {ex.Message}");
                 throw;
             }
+        }
+
+        public async Task<byte[]> ExportHolidaysToExcelAsync()
+        {
+            try
+            {
+                int companyId = GetCurrentCompanyId();
+                var holidays = await _holidayRepo.GetAllHolidaysAsync(companyId);
+
+                // Fetch all work locations once
+                var workLocations = await _workLocationService.GetAllAsync(); // returns WorkLocationResponse list
+
+                var holidayDtos = holidays.Select(h =>
+                {
+                    var location = workLocations.FirstOrDefault(w => w.Id == h.WorkLocationId);
+                    return new HolidayListDto
+                    {
+                        HolidayName = h.HolidayName,
+                        HolidayDate = h.HolidayDate,
+                        HolidayType = h.HolidayType,
+                        IsOptional = h.IsOptional,
+                        IsRecurring = h.IsRecurring,
+                        WorkLocationName = location?.Name ?? string.Empty,
+                        IsActive = h.IsActive,
+                        IsRestricted = h.IsRestricted,
+                        Description = h.Description
+                    };
+                }).ToList();
+
+                return ExcelHelper.ExportToExcel(holidayDtos, "Holidays");
+            }
+            catch (Exception ex)
+            {
+                // Log the error if you have a logger
+                // _logger.LogError(ex, "Error exporting holidays to Excel.");
+
+                // Optionally rethrow or wrap in a custom exception
+                throw new Exception("Failed to export holidays to Excel.", ex);
+            }
+        }
+        public async Task<List<HolidayListMaster>> ImportHolidaysFromExcelAsync(Stream fileStream)
+        {
+            var resultList = new List<HolidayListMaster>();
+
+            try
+            {
+                var importedDtos = ExcelHelper.ImportFromExcel<HolidayListDto>(fileStream);
+
+                int companyId = GetCurrentCompanyId();
+                var workLocations = await _workLocationService.GetAllAsync();
+
+                foreach (var dto in importedDtos)
+                {
+                    var workLocation = workLocations
+                        .FirstOrDefault(w => w.Name.Equals(dto.WorkLocationName, StringComparison.OrdinalIgnoreCase));
+
+                    if (workLocation == null)
+                        throw new Exception($"Work Location '{dto.WorkLocationName}' not found.");
+
+                    var holiday = new HolidayListMaster
+                    {
+                        CompanyId = companyId,
+                        HolidayName = dto.HolidayName,
+                        HolidayDate = dto.HolidayDate,
+                        HolidayType = dto.HolidayType,
+                        IsOptional = dto.IsOptional,
+                        IsRecurring = dto.IsRecurring,
+                        WorkLocationId = workLocation.Id, // map name → ID
+                        IsActive = dto.IsActive,
+                        IsRestricted = dto.IsRestricted,
+                        Description = dto.Description,
+                        CreatedBy = GetCurrentUserId(),
+                        CreatedOn = DateTime.Now
+                    };
+
+                    await _holidayRepo.AddHolidayAsync(holiday);
+                    resultList.Add(holiday);
+                }
+            }
+            catch (Exception ex)
+            {
+                // Log the exception if you have a logger
+                // _logger.LogError(ex, "Error importing holidays from Excel.");
+
+                // Optionally rethrow or wrap in a custom exception
+                throw new Exception("Failed to import holidays from Excel.", ex);
+            }
+
+            return resultList;
         }
     }
 }

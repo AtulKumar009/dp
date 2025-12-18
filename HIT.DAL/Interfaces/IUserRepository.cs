@@ -39,6 +39,7 @@ namespace HIT.DAL.Interfaces
         Task<IEnumerable<User>> GetAllUsersAsync(int companyId);
 
         Task<string> GetAllEmployeeByUserId(int userId);
+        Task<EmployeeLogin?> GetEmployeeLoginAsync(int employeeId);
 
         Task<int> SaveEmployeeLoginLocationAsync(EmployeeLoginLocation location);
         Task<EmployeeLoginLocation?> GetLatestLoginLocationAsync(int employeeLoginId);

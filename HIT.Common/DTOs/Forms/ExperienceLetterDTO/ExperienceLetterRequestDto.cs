@@ -1,36 +1,52 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
+﻿using Microsoft.AspNetCore.Http;
+using System;
+using System.ComponentModel.DataAnnotations;
 
 namespace HIT.Common.DTOs.Forms.ExperienceLetterDTO
 {
-    public class ExperienceLetterRequestDto
+    public class ExperienceLetterRequestDTO
     {
-        // Organization
-        public string OrganizationName { get; set; }
-        public string OrganizationAddress { get; set; }
+        // 👤 Employee Info
+        [Required]
+        public int EmployeeId { get; set; }
 
-        // Employee
-        public string EmployeeName { get; set; }
-        public string FatherName { get; set; }   // optional
-        public string Designation { get; set; }
-        public string Department { get; set; }
-        public DateTime StartDate { get; set; }
-        public DateTime EndDate { get; set; }
+        [Required, MaxLength(200)]
+        public string EmployeeName { get; set; } = null!;
 
-        // Letter details
-        public DateTime IssueDate { get; set; }
-        public string Remark { get; set; }
-        public string ClosingRemark { get; set; }
-        public string FinalWish { get; set; }    // optional
+        [MaxLength(200)]
+        [EmailAddress]
+        public string? Email { get; set; }
 
-        // Signature (user can pass typed or Cloudinary URL if already uploaded)
-        public string AuthorizedPersonName { get; set; }
-        public string AuthorizedDesignation { get; set; }
-        public string DigitalSignatureUrl { get; set; } // Cloudinary URL
-        public string CompanyLogoUrl { get; set; }
+        [MaxLength(200)]
+        public string? FatherName { get; set; }
+
+        [MaxLength(100)]
+        public string? Designation { get; set; }
+
+        [MaxLength(100)]
+        public string? Department { get; set; }
+
+        // 📅 Employment Period
+        [Required]
+        public DateTime DateOfJoining { get; set; }
+
+        [Required]
+        public DateTime LastWorkingDay { get; set; }
+
+        // 📝 Letter Content
+        public string? Remarks { get; set; }
+
+        public string? ClosingRemarks { get; set; }
+
+        public string? FinalWish { get; set; }
+
+        public DateTime IssueDate { get; set; } = DateTime.UtcNow;
+
+        // ✍️ Authorized Signatory
+        [MaxLength(200)]
+        public string? AuthorizedPersonName { get; set; }
+
+        // 📎 Experience Letter PDF
+        public IFormFile? File { get; set; }
     }
-
 }

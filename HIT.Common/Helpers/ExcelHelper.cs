@@ -102,10 +102,37 @@ namespace HIT.Common.Helpers
                             else
                             {
                                 var dateFormats = new[]
-                                {
-                            "M/d/yyyy", "MM/dd/yyyy", "dd/MM/yyyy",
-                            "M/d/yyyy h:mm:ss tt", "MM/dd/yyyy h:mm:ss tt", "dd/MM/yyyy h:mm:ss tt"
-                        };
+  {
+    // Slash formats (US / mixed)
+    "M/d/yyyy",
+    "MM/dd/yyyy",
+    "dd/MM/yyyy",
+    "M/d/yyyy h:mm tt",
+    "MM/dd/yyyy h:mm tt",
+    "M/d/yyyy h:mm:ss tt",
+    "MM/dd/yyyy h:mm:ss tt",
+
+    // Hyphen formats (India / Excel exports)
+    "d-M-yyyy",
+    "dd-MM-yyyy",
+
+    // 🔥 Hyphen + AM/PM (THIS WAS MISSING)
+    "d-M-yyyy h:mm tt",
+    "dd-MM-yyyy h:mm tt",
+    "d-M-yyyy h:mm:ss tt",
+    "dd-MM-yyyy h:mm:ss tt",
+
+    // Hyphen + 24-hour
+    "d-M-yyyy HH:mm",
+    "dd-MM-yyyy HH:mm",
+    "d-M-yyyy HH:mm:ss",
+    "dd-MM-yyyy HH:mm:ss",
+
+    // ISO formats
+    "yyyy-MM-dd",
+    "yyyy-MM-dd HH:mm",
+    "yyyy-MM-dd HH:mm:ss"
+};
 
                                 if (DateTime.TryParseExact(cellValue, dateFormats, CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces, out var dt) ||
                                     DateTime.TryParse(cellValue, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out dt))

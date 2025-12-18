@@ -1,196 +1,197 @@
 ﻿using Dapper;
-using HIT.DAL.db;
-using HIT.DAL.Models.Forms;
 using HIT.DAL.Interfaces.Forms;
-using System;
+using HIT.DAL.Models.Forms;
 using System.Collections.Generic;
 using System.Data;
+using System.Linq;
 using System.Threading.Tasks;
 
 namespace HIT.DAL.Repositories.Forms
 {
-    public class AppointmentLetterRepository : BaseRepository, IAppointmentLetterRepository
+    public class AppointmentLetterRepository : IAppointmentLetterRepository
     {
-        // Fetch AppointmentLetter by id (basic)
-        public async Task<AppointmentLetter> GetAppointmentLetterByIdAsync(int appointmentId, int companyId)
+        private readonly IDbConnection _db;
+
+        public AppointmentLetterRepository(IDbConnection db)
         {
-            try
-            {
-                using var connection = DbContextHelper.GetConnection();
-                string sql = @"
-                    SELECT * FROM AppointmentLetter 
-                    WHERE AppointmentId = @AppointmentId AND CompanyId = @CompanyId;
-                ";
-
-                var appointmentLetter = await connection.QueryFirstOrDefaultAsync<AppointmentLetter>(sql, new { AppointmentId = appointmentId, CompanyId = companyId });
-
-                if (appointmentLetter != null)
-                {
-                    // Fetch Salary Components
-                    string salarySql = @"
-                        SELECT * FROM SalaryComponent 
-                        WHERE AppointmentId = @AppointmentId;
-                    ";
-                    var salaryComponents = await connection.QueryAsync<SalaryComponent>(salarySql, new { AppointmentId = appointmentId });
-                    appointmentLetter.SalaryComponents = salaryComponents.AsList();
-                }
-
-                return appointmentLetter;
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine("[ERROR] GetAppointmentLetterByIdAsync failed: " + ex.Message);
-                throw;
-            }
+            _db = db;
         }
 
-        // Fetch all AppointmentLetters for a company
-        public async Task<List<AppointmentLetter>> GetAllAppointmentLettersAsync(int companyId)
+        // ✅ CREATE Appointment Letter + Salary Components
+        public async Task<AppointmentLetter> AddAsync(
+            AppointmentLetter entity,
+            IDbTransaction? transaction = null)
         {
-            try
-            {
-                using var connection = DbContextHelper.GetConnection();
-                string sql = @"
-                    SELECT * FROM AppointmentLetter WHERE CompanyId = @CompanyId;
-                ";
-                var result = await connection.QueryAsync<AppointmentLetter>(sql, new { CompanyId = companyId });
-
-                var appointmentLetters = result.AsList();
-
-                // Optionally fetch salary components for each appointment letter
-                foreach (var letter in appointmentLetters)
-                {
-                    string salarySql = @"
-                        SELECT * FROM SalaryComponent 
-                        WHERE AppointmentId = @AppointmentId;
-                    ";
-                    var salaryComponents = await connection.QueryAsync<SalaryComponent>(salarySql, new { AppointmentId = letter.AppointmentId });
-                    letter.SalaryComponents = salaryComponents.AsList();
-                }
-
-                return appointmentLetters;
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine("[ERROR] GetAllAppointmentLettersAsync failed: " + ex.Message);
-                throw;
-            }
-        }
-
-        // Create Appointment Letter and related Salary Components
-        public async Task<int> CreateAppointmentLetterAsync(AppointmentLetter appointmentLetter)
-        {
-            try
-            {
-                using var connection = DbContextHelper.GetConnection();
-                await connection.OpenAsync();
-                using var transaction = connection.BeginTransaction();
-
-                var parameters = new DynamicParameters();
-
-                parameters.Add("EmployeeName", appointmentLetter.EmployeeName, DbType.String);
-                parameters.Add("FatherName", appointmentLetter.FatherName, DbType.String);
-                parameters.Add("DesignationId", appointmentLetter.DesignationId, DbType.Int32);
-                parameters.Add("DepartmentId", appointmentLetter.DepartmentId, DbType.Int32);
-                parameters.Add("DateOfJoining", appointmentLetter.DateOfJoining, DbType.DateTime);
-                parameters.Add("IssueDate", appointmentLetter.IssueDate, DbType.DateTime);
-                parameters.Add("TermsAndConditions", appointmentLetter.TermsAndConditions, DbType.String);
-                parameters.Add("AuthorizedPersonName", appointmentLetter.AuthorizedPersonName, DbType.String);
-                parameters.Add("AuthorizedDesignation", appointmentLetter.AuthorizedDesignation, DbType.String);
-                parameters.Add("DigitalSignatureUrl", appointmentLetter.DigitalSignatureUrl, DbType.String);
-                parameters.Add("CompanyLogoUrl", appointmentLetter.CompanyLogoUrl, DbType.String);
-                parameters.Add("CompanyId", appointmentLetter.CompanyId, DbType.Int32);
-                parameters.Add("Email", appointmentLetter.Email, DbType.String);
-                parameters.Add("CreatedBy", appointmentLetter.CreatedBy, DbType.Int32);
-                parameters.Add("CreatedOn", appointmentLetter.CreatedOn, DbType.DateTime);
-
-                // New fields:
-                parameters.Add("OrganizationName", appointmentLetter.OrganizationName, DbType.String);
-                parameters.Add("OrganizationAddress", appointmentLetter.OrganizationAddress, DbType.String);
-
-                string sql = @"
-          INSERT INTO AppointmentLetter
+            const string appointmentSql = @"
+INSERT INTO AppointmentLetter
 (
+    EmployeeId,
     EmployeeName,
     FatherName,
+    Email,
     DesignationId,
     DepartmentId,
     DateOfJoining,
     IssueDate,
+    PdfUrl,
     TermsAndConditions,
     AuthorizedPersonName,
-    AuthorizedDesignation,
-    DigitalSignatureUrl,
-    CompanyLogoUrl,
     CompanyId,
-    Email,
     CreatedBy,
-    CreatedOn,
-    OrganizationName,
-    OrganizationAddress
+    CreatedOn
 )
 VALUES
 (
+    @EmployeeId,
     @EmployeeName,
     @FatherName,
+    @Email,
     @DesignationId,
     @DepartmentId,
     @DateOfJoining,
     @IssueDate,
+    @PdfUrl,
     @TermsAndConditions,
     @AuthorizedPersonName,
-    @AuthorizedDesignation,
-    @DigitalSignatureUrl,
-    @CompanyLogoUrl,
     @CompanyId,
-    @Email,
     @CreatedBy,
-    @CreatedOn,
-    @OrganizationName,
-    @OrganizationAddress
+    @CreatedOn
 );
-            SELECT CAST(SCOPE_IDENTITY() as int);
-        ";
 
-                int appointmentId = await connection.QuerySingleAsync<int>(sql, parameters, transaction);
+SELECT CAST(SCOPE_IDENTITY() AS INT);
+";
 
-                if (appointmentLetter.SalaryComponents != null)
-                {
-                    string salaryInsertSql = @"
-                INSERT INTO SalaryComponent 
-                (
-                    AppointmentId,
-                    ComponentName,
-                    Amount
-                )
-                VALUES
-                (
-                    @AppointmentId,
-                    @ComponentName,
-                    @Amount
-                );
-            ";
+            entity.AppointmentId = await _db.ExecuteScalarAsync<int>(
+                appointmentSql, entity, transaction);
 
-                    foreach (var component in appointmentLetter.SalaryComponents)
-                    {
-                        var salaryParams = new DynamicParameters();
-                        salaryParams.Add("AppointmentId", appointmentId, DbType.Int32);
-                        salaryParams.Add("ComponentName", component.ComponentName, DbType.String);
-                        salaryParams.Add("Amount", component.Amount, DbType.String);
-
-                        await connection.ExecuteAsync(salaryInsertSql, salaryParams, transaction);
-                    }
-                }
-
-                await transaction.CommitAsync();
-                return appointmentId;
-            }
-            catch (Exception ex)
+            if (entity.SalaryComponents?.Any() == true)
             {
-                Console.WriteLine("[ERROR] CreateAppointmentLetterAsync failed: " + ex.Message);
-                throw;
+                const string salarySql = @"
+INSERT INTO AppointmentSalaryComponents
+(
+    AppointmentId,
+    ComponentName,
+    Amount
+)
+VALUES
+(
+    @AppointmentId,
+    @ComponentName,
+    @Amount
+);
+";
+
+                foreach (var component in entity.SalaryComponents)
+                {
+                    component.AppointmentId = entity.AppointmentId; // <--- Important!
+                    component.SalaryComponentId = await _db.ExecuteScalarAsync<int>(
+                        salarySql,
+                        new
+                        {
+                            AppointmentId = component.AppointmentId,
+                            component.ComponentName,
+                            component.Amount
+                        },
+                        transaction
+                    );
+                }
             }
+
+            return entity;
         }
 
+        // ✅ GET BY ID (with Salary Components)
+        public async Task<AppointmentLetter?> GetByIdAsync(int id, int companyId)
+        {
+            const string appointmentSql = @"
+SELECT *
+FROM AppointmentLetter
+WHERE AppointmentId = @AppointmentId
+  AND CompanyId = @CompanyId;
+";
+
+            var appointment = await _db.QueryFirstOrDefaultAsync<AppointmentLetter>(
+                appointmentSql,
+                new { AppointmentId = id, CompanyId = companyId });
+
+            if (appointment == null)
+                return null;
+
+            const string salarySql = @"
+SELECT *
+FROM AppointmentSalaryComponents
+WHERE AppointmentId = @AppointmentId;
+";
+
+            var salaryComponents = await _db.QueryAsync<SalaryComponent>(
+                salarySql,
+                new { AppointmentId = appointment.AppointmentId });
+
+            appointment.SalaryComponents = salaryComponents.AsList();
+            return appointment;
+        }
+
+        // ✅ GET ALL (with Salary Components)
+        public async Task<List<AppointmentLetter>> GetAllAsync(int companyId)
+        {
+            const string appointmentSql = @"
+SELECT *
+FROM AppointmentLetter
+WHERE CompanyId = @CompanyId;
+";
+
+            var letters = (await _db.QueryAsync<AppointmentLetter>(
+                appointmentSql,
+                new { CompanyId = companyId }))
+                .AsList();
+
+            if (!letters.Any())
+                return letters;
+
+            const string salarySql = @"
+SELECT *
+FROM AppointmentSalaryComponents
+WHERE AppointmentId IN @AppointmentIds;
+";
+
+            var salaryComponents = await _db.QueryAsync<SalaryComponent>(
+                salarySql,
+                new { AppointmentIds = letters.Select(x => x.AppointmentId) });
+
+            // Group salary components by AppointmentId
+            var salaryLookup = salaryComponents
+                .GroupBy(x => x.AppointmentId)
+                .ToDictionary(g => g.Key, g => g.ToList());
+
+            // Map to each letter
+            foreach (var letter in letters)
+            {
+                letter.SalaryComponents = salaryLookup.ContainsKey(letter.AppointmentId)
+                    ? salaryLookup[letter.AppointmentId]
+                    : new List<SalaryComponent>();
+            }
+
+            return letters;
+        }
+
+        // ✅ DELETE Appointment Letter (CASCADE handles salary)
+        public async Task<bool> DeleteAsync(
+            int id,
+            int companyId,
+            IDbTransaction? transaction = null)
+        {
+            const string sql = @"
+DELETE FROM AppointmentLetter
+WHERE AppointmentId = @AppointmentId
+  AND CompanyId = @CompanyId;
+";
+
+            var rows = await _db.ExecuteAsync(
+                sql,
+                new { AppointmentId = id, CompanyId = companyId },
+                transaction);
+
+            return rows > 0;
+        }
     }
 }

@@ -8,7 +8,6 @@ namespace HIT.Common.DTOs.Employee
 {
     public class EmployeeResponse
     {
-        public object ShiftId;
 
         public int Id { get; set; }
         public string EmployeeCode { get; set; }
@@ -26,5 +25,8 @@ namespace HIT.Common.DTOs.Employee
 
         public bool PortalAccessEnabled { get; set; }
         public string? AadhaarCardNumber { get; set; }
+
+        public string? ProfileImageUrl { get; set; }
+
     }
 }

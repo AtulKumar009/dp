@@ -1,11 +1,16 @@
-﻿using HIT.BLL.Interfaces.ApprovalEngine;
+﻿using HIT.BLL.Interfaces;
+using HIT.BLL.Interfaces.ApprovalEngine;
 using HIT.BLL.Interfaces.ApprovalMaster;
 using HIT.BLL.Interfaces.EmployeeLeave;
+using HIT.BLL.Interfaces.Leave_Policy;
 using HIT.BLL.Interfaces.RoleListMaster;
 using HIT.BLL.Interfaces.StatusMaster;
 using HIT.Common.DTOs.ApprovalEngine;
 using HIT.Common.DTOs.ApprovalMaster;
+using HIT.Common.DTOs.Auth;
+using HIT.Common.DTOs.Employee;
 using HIT.Common.DTOs.EmployeeLeave;
+using HIT.Common.DTOs.Leave_Policy;
 using HIT.Common.DTOs.RoleListMaster;
 using HIT.Common.Interfaces;
 using HIT.DAL.Interfaces.ApplyLeave;
@@ -24,8 +29,11 @@ namespace HIT.BLL.Services.EmployeeLeave
     {
         private readonly IEmployeeLeaveRepository _employeeLeaveRepository;
         private readonly IHttpContextAccessor _httpContextAccessor;
+        private readonly IEmployeeLeavePolicyAllocationService _employeeLeavePolicyAllocationService;
         private readonly ITokenHelper _tokenHelper;
         private readonly IGenericRequestService _genericRequestService;
+        private readonly ILeavePolicyService _leavePolicyService;
+        private readonly IEmployeeService _employeeService;
         private readonly IApprovalMasterService _approvalMasterService;
         private readonly IEmployeeRoleMappingService _employeeRoleMappingService;
         private readonly IApprovalRuleService _approvalRuleService;
@@ -37,8 +45,11 @@ namespace HIT.BLL.Services.EmployeeLeave
 
         public EmployeeLeaveService(
             IEmployeeLeaveRepository employeeLeaveRepository,
+                IEmployeeService employeeService,
             IHttpContextAccessor httpContextAccessor,
             ITokenHelper tokenHelper,
+            ILeavePolicyService leavePolicyService,
+            IEmployeeLeavePolicyAllocationService employeeLeavePolicyAllocationService,
             IGenericRequestService genericRequestService,
             IApprovalMasterService approvalMasterService,
             IEmployeeRoleMappingService employeeRoleMappingService,
@@ -51,10 +62,13 @@ namespace HIT.BLL.Services.EmployeeLeave
         )
         {
             _employeeLeaveRepository = employeeLeaveRepository;
+            _employeeService = employeeService;
             _httpContextAccessor = httpContextAccessor;
             _tokenHelper = tokenHelper;
+            _employeeLeavePolicyAllocationService = employeeLeavePolicyAllocationService;
             _genericRequestService = genericRequestService;
             _employeeLeaveAllocationService = employeeLeaveAllocationService;
+            _leavePolicyService = leavePolicyService;
             _approvalMasterService = approvalMasterService;
             _employeeRoleMappingService = employeeRoleMappingService;
             _approvalRuleService = approvalRuleService;
@@ -90,6 +104,34 @@ namespace HIT.BLL.Services.EmployeeLeave
                 int companyId = GetCurrentCompanyId();
                 int currentUserId = GetCurrentUserId();
 
+                var employee = await _employeeService.GetByIdAsync(request.EmployeeId);
+
+
+                // Get the Policy allocated to employees
+                var policyAllocations = await _employeeLeavePolicyAllocationService.GetByEmployeeAsync(request.EmployeeId);
+                if (policyAllocations == null)
+                {
+                    throw new InvalidOperationException("No leave policy allocated to the employee.");
+                }
+
+                // Step 2: Pick the allocation for the requested leave type
+                var policyaloccated = policyAllocations
+                    .FirstOrDefault(a => a.IsActive &&
+                                         (a.EffectiveFrom == null || a.EffectiveFrom <= request.FromDate) &&
+                                         (a.EffectiveTo == null || a.EffectiveTo >= request.ToDate));
+
+                if (policyaloccated == null)
+                {
+                    throw new InvalidOperationException("No active leave policy allocation found for this period.");
+                }
+                // Fetch the Leave Policy details
+
+                var leavePolicy = await _leavePolicyService.GetLeavePolicyByIdAsync(policyaloccated.LeavePolicyId);
+                if (leavePolicy == null || !leavePolicy.IsActive)
+                {
+                    throw new InvalidOperationException("The leave policy associated with this allocation is not active.");
+                }
+
                 // ========== 0. Check Leave Availability ==========
                 var allocations = await _employeeLeaveAllocationService.GetAllocationsByEmployeeAsync(request.EmployeeId);
                 var allocation = allocations.FirstOrDefault(a => a.LeaveTypeId == request.LeaveTypeId && a.Year == request.FromDate.Year);
@@ -100,6 +142,11 @@ namespace HIT.BLL.Services.EmployeeLeave
                         $"Sorry, you do not have any remaining '{request.LeaveName}' leaves for the year {request.FromDate.Year}."
                     );
                 }
+                // Validate against policy
+                var validator = new LeavePolicyValidator();
+                var validation = validator.ValidateLeave(request, leavePolicy, allocation, employee);
+                if (!validation.IsValid)
+                    throw new InvalidOperationException(validation.ErrorMessage);
 
                 // ========== 1. Decrement remaining leaves ==========
                 int leaveDays = (int)(request.ToDate - request.FromDate).TotalDays + 1; // Inclusive
@@ -238,13 +285,70 @@ namespace HIT.BLL.Services.EmployeeLeave
             }
         }
 
+        public class LeavePolicyValidator
+        {
+            public (bool IsValid, string ErrorMessage) ValidateLeave(
+     EmployeeLeaveRequest request,
+     LeavePolicyResponse policy,
+     EmployeeLeaveAllocationResponse allocation,
+     EmployeeResponse employee
+ )
+            {
+                int leaveDays = (int)(request.ToDate - request.FromDate).TotalDays + 1;
 
+                // --- 1. Max/Min days per application ---
+                if (policy.MaxDaysPerApplication.HasValue && leaveDays > policy.MaxDaysPerApplication.Value)
+                    return (false, $"You cannot apply more than {policy.MaxDaysPerApplication} days at once.");
+                if (policy.MinDaysPerApplication.HasValue && leaveDays < policy.MinDaysPerApplication.Value)
+                    return (false, $"You must apply at least {policy.MinDaysPerApplication} days.");
+
+                // --- 2. Backdated/Future-dated leaves ---
+                if (!policy.AllowBackdatedLeave && request.FromDate < DateTime.Today)
+                    return (false, "Backdated leave is not allowed.");
+                if (policy.AllowBackdatedLeave && request.FromDate < DateTime.Today.AddDays(-policy.BackdatedLimitInDays))
+                    return (false, $"Backdated leave can be applied only up to {policy.BackdatedLimitInDays} days.");
+
+                if (!policy.AllowFutureDatedLeave && request.FromDate > DateTime.Today)
+                    return (false, "Future-dated leave is not allowed.");
+                if (policy.AllowFutureDatedLeave && request.FromDate > DateTime.Today.AddDays(policy.FutureDatedLimitInDays))
+                    return (false, $"You can apply leave only up to {policy.FutureDatedLimitInDays} days in advance.");
+
+                // --- 3. Allocation balance ---
+                if (allocation.LeavesRemaining < leaveDays)
+                    return (false, $"You only have {allocation.LeavesRemaining} leaves remaining.");
+
+                // --- 4. Half-day check ---
+                if (leaveDays == 0.5 && !policy.AllowHalfDayLeave)
+                    return (false, "Half-day leaves are not allowed.");
+
+                // --- 5. Policy applicability ---
+                if (policy.ApplicableDepartmentIds.Any() && !policy.ApplicableDepartmentIds.Contains(employee.DepartmentId))
+                    return (false, "This leave policy does not apply to your department.");
+                if (policy.ApplicableDesignationIds.Any() && !policy.ApplicableDesignationIds.Contains(employee.DesignationId))
+                    return (false, "This leave policy does not apply to your designation.");
+             //   if (policy.ApplicableRoleIds.Any() && !policy.ApplicableRoleIds.Contains(employee.RoleId))
+                  //  return (false, "This leave policy does not apply to your role.");
+                if (policy.ApplicableWorkLocationIds.Any() && !policy.ApplicableWorkLocationIds.Contains(employee.WorkLocationId))
+                    return (false, "This leave policy does not apply to your work location.");
+
+                // --- 6. Notice period / Min service months ---
+                if ((DateTime.Today - employee.DateOfJoining).TotalDays < policy.MinServiceMonthsRequired * 30)
+                    return (false, $"You must have completed at least {policy.MinServiceMonthsRequired} months of service.");
+
+                // --- 7. Attendance / block leave check ---
+                if (policy.BlockLeaveIfAttendanceMissing )
+                    return (false, "Leave cannot be applied because your attendance is incomplete for the period.");
+
+                return (true, string.Empty);
+            }
+        }
 
         public async Task<List<EmployeeLeaveResponse>> GetAllEmployeeLeaves()
         {
             try
             {
-                var applied = await _employeeLeaveRepository.GetAllEmployeeApplyLeaveAsync();
+                int companyId = GetCurrentCompanyId();
+                var applied = await _employeeLeaveRepository.GetAllEmployeeApplyLeaveAsync(companyId);
                 return applied?.Select(MapToResponse).ToList();
             }
             catch (Exception ex)

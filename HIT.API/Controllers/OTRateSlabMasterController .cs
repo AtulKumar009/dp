@@ -62,18 +62,85 @@ namespace HIT.API.Controllers
         [HttpGet("all")]
         public async Task<IActionResult> GetAllOTRateSlabs()
         {
-            var slabs = await _otRateSlabService.GetAllOTRateSlabsAsync();
-            return Ok(slabs);
-        }
+            try
+            {
+                var slabs = await _otRateSlabService.GetAllOTRateSlabsAsync();
 
+                if (slabs == null || !slabs.Any())
+                    return NotFound(new
+                    {
+                        Success = false,
+                        Message = "No OT Rate Slabs found."
+                    });
+
+                return Ok(new
+                {
+                    Success = true,
+                    Message = "OT Rate Slabs fetched successfully.",
+                    Data = slabs
+                });
+            }
+            catch (UnauthorizedAccessException uaEx)
+            {
+                return Unauthorized(new
+                {
+                    Success = false,
+                    Message = "Unauthorized access: " + uaEx.Message
+                });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new
+                {
+                    Success = false,
+                    Message = "Error fetching OT Rate Slabs: " + ex.Message
+                });
+            }
+        }
         [HttpGet("{id}")]
         public async Task<IActionResult> GetOTRateSlabById(int id)
         {
-            var slab = await _otRateSlabService.GetOTRateSlabByIdAsync(id);
-            if (slab == null)
-                return NotFound($"OT Rate Slab with ID {id} not found.");
+            if (id <= 0)
+                return BadRequest(new
+                {
+                    Success = false,
+                    Message = "Invalid OT Rate Slab ID."
+                });
 
-            return Ok(slab);
+            try
+            {
+                var slab = await _otRateSlabService.GetOTRateSlabByIdAsync(id);
+
+                if (slab == null)
+                    return NotFound(new
+                    {
+                        Success = false,
+                        Message = $"OT Rate Slab with ID {id} not found."
+                    });
+
+                return Ok(new
+                {
+                    Success = true,
+                    Message = "OT Rate Slab fetched successfully.",
+                    Data = slab
+                });
+            }
+            catch (UnauthorizedAccessException uaEx)
+            {
+                return Unauthorized(new
+                {
+                    Success = false,
+                    Message = "Unauthorized access: " + uaEx.Message
+                });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new
+                {
+                    Success = false,
+                    Message = "Error fetching OT Rate Slab: " + ex.Message
+                });
+            }
         }
     }
 }

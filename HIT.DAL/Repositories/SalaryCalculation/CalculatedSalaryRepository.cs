@@ -24,20 +24,22 @@ namespace HIT.DAL.Repositories.SalaryCalculation
     decimal overtimeHours,
     decimal overtimeAmount,
     decimal specialAllowance,
+    decimal bonus,
     int updatedBy)
         {
             try
             {
                 using var conn = DbContextHelper.GetConnection();
                 var sql = @"
-            UPDATE CalculatedSalary
-            SET 
-                OvertimeHours = @OvertimeHours,
-                OvertimeAmount = @OvertimeAmount,
-                SpecialAllowance = @SpecialAllowance,
-                UpdatedAt = @UpdatedAt,
-                UpdatedBy = @UpdatedBy
-            WHERE CalculatedSalaryId = @CalculatedSalaryId
+          UPDATE CalculatedSalary
+SET 
+    OvertimeHours = @OvertimeHours,
+    OvertimeAmount = @OvertimeAmount,
+    SpecialAllowance = @SpecialAllowance,
+    Bonus = @Bonus,
+    UpdatedAt = @UpdatedAt,
+    UpdatedBy = @UpdatedBy
+WHERE CalculatedSalaryId = @CalculatedSalaryId
         ";
 
                 return await conn.ExecuteAsync(sql, new

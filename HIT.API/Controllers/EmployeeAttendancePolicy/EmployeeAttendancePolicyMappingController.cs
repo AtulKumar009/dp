@@ -2,6 +2,7 @@
 using HIT.Common.DTOs.Policy.AttendancePolicy;
 using Microsoft.AspNetCore.Mvc;
 using System;
+using System.ComponentModel.DataAnnotations;
 using System.Threading.Tasks;
 
 namespace HIT.API.Controllers.EmployeeAttendancePolicy
@@ -103,6 +104,61 @@ namespace HIT.API.Controllers.EmployeeAttendancePolicy
             catch (Exception ex)
             {
                 return ApiResponse(null, ex.Message, 500);
+            }
+        }
+
+
+        [HttpGet("export")]
+        public async Task<IActionResult> ExportEmployeePolicies()
+        {
+            try
+            {
+                var fileBytes = await _service.ExportEmployeePoliciesAsync();
+
+                if (fileBytes == null || fileBytes.Length == 0)
+                    return ApiResponse(null, "No employee policies found to export", 404);
+
+                var fileName = $"EmployeePolicies_{DateTime.Now:yyyyMMddHHmmss}.xlsx";
+                return File(fileBytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", fileName);
+            }
+            catch (ArgumentException ex)
+            {
+                return ApiResponse(null, ex.Message, 400);
+            }
+            catch (Exception ex)
+            {
+                return ApiResponse(null, ex.Message, 500);
+            }
+        }
+        public class EmployeePolicyImportRequest
+        {
+            [Required]
+            public IFormFile File { get; set; }
+        }
+
+        [HttpPost("import-attendance-policy")]
+        [Consumes("multipart/form-data")]
+        public async Task<IActionResult> ImportEmployeePolicies([FromForm] EmployeePolicyImportRequest request)
+        {
+            if (request.File == null || request.File.Length == 0)
+                return BadRequest(new { success = false, message = "No file uploaded." });
+
+            try
+            {
+                using var ms = new MemoryStream();
+                await request.File.CopyToAsync(ms);
+                ms.Position = 0;
+
+                var summary = await _service.ImportEmployeePolicyAsync(ms);
+                return Ok(new { success = true, message = "Employee policies imported successfully", data = summary });
+            }
+            catch (ArgumentException ex)
+            {
+                return BadRequest(new { success = false, message = ex.Message });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { success = false, message = $"Internal server error: {ex.Message}" });
             }
         }
     }

@@ -25,8 +25,12 @@ namespace HIT.API.Middleware
             var path = context.Request.Path.Value?.ToLower();
 
             // Allow signup/login and employee-authentication routes
-            if (path != null && (path.Contains("/signup") || path.Contains("/verify-otp")
-                                 || path.Contains("/login") || path.Contains("/employee-authenaticqtio")))
+            if (path != null && (path.Contains("/signup")
+                       || path.Contains("/verify-otp")
+                       || path.Contains("/login")
+                       || path.Contains("/employee-authenaticqtio")
+                       || path.Contains("/api/logs/token")  // <-- add this line
+                       || path.Contains("/")))
             {
                 await _next(context);
                 return;

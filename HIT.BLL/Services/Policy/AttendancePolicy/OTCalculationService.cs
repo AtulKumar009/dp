@@ -33,7 +33,7 @@ namespace HIT.BLL.Services.Policy.AttendancePolicy
         private readonly IHttpContextAccessor _httpContextAccessor;
         private readonly ITokenHelper _tokenHelper;
         private readonly IAttendanceRecordService _attendanceRecordService;
-        private readonly IOTRateSlabMasterService _oTRateSlabMasterService;
+        private readonly IOTRateSlabMasterService _oTRateSlabMasterService; 
         private readonly ISalaryRepository _salaryRepository;
         private readonly ILogger<OTCalculationService> _logger;
         private readonly IEmployeeAttendancePolicyService _employeeAttendancePolicyService;
@@ -78,14 +78,20 @@ namespace HIT.BLL.Services.Policy.AttendancePolicy
             {
                 int companyId = GetCurrentCompanyId();
                 int userId = GetCurrentUserId();
-                string role = GetCurrentUserRole();
 
+                _logger.LogInformation("[OT] Start CreateOTCalculationAsync for AttendanceRecordId={AttendanceId}, UserId={UserId}", dto.AttendanceRecordId, userId);
+
+                // Fetch attendance
                 var attendance = await _attendanceRecordService.GetAttendanceRecordByIdAsync(dto.AttendanceRecordId);
                 if (attendance == null)
-                    throw new Exception("Attendance record not found.");
+                {
+                    _logger.LogWarning("[OT] Attendance record not found for AttendanceRecordId={AttendanceId}", dto.AttendanceRecordId);
+                    return new OTCalculationResponse { Success = false, Message = "Attendance record not found." };
+                }
 
                 double attendanceOTHours = (attendance.ShiftSegments?.Sum(s => s.OTMinutes ?? 0) ?? 0) / 60.0;
 
+                // Get active policy
                 var policyDto = new EmployeeActivePolicyRequestDto { EmployeeId = attendance.EmployeeId };
                 int? activePolicyId = await _employeeAttendancePolicyService.GetActivePolicyIdForEmployeeAsync(policyDto);
                 var policy = await _attendancePolicyRepository.GetAttendecPolicyByIdAsync((int)activePolicyId, companyId);
@@ -93,20 +99,22 @@ namespace HIT.BLL.Services.Policy.AttendancePolicy
                 int bonusPaymentAdjustmentId = policy?.BonusPolicyIds?.FirstOrDefault() ?? 0;
                 int? shiftId = attendance.ShiftSegments?.FirstOrDefault()?.ShiftId;
 
+                // Fetch and filter slabs
                 var slabs = await _oTRateSlabMasterService.GetAllOTRateSlabsAsync();
                 var filteredSlabs = slabs
-                    .Where(s => s.IsEnabled
-                                && s.EffectiveFrom <= attendance.AttendanceDate
-                                && (s.EffectiveTo == null || s.EffectiveTo >= attendance.AttendanceDate))
+                    .Where(s => s.IsEnabled && s.EffectiveFrom <= attendance.AttendanceDate && (s.EffectiveTo == null || s.EffectiveTo >= attendance.AttendanceDate))
                     .OrderBy(s => s.FromHours)
                     .ToList();
 
                 if (!filteredSlabs.Any())
-                    throw new Exception("No active OT rate slabs found.");
+                {
+                    _logger.LogWarning("[OT] No active OT rate slabs found for AttendanceDate={AttendanceDate}", attendance.AttendanceDate);
+                    return new OTCalculationResponse { Success = false, Message = "No active OT rate slabs found for this date." };
+                }
 
+                // Select applicable slab
                 var applicableSlabs = filteredSlabs
-                    .Where(s => (double)attendanceOTHours >= (double)s.FromHours
-                                && (double)attendanceOTHours <= (double)s.ToHours)
+                    .Where(s => (double)attendanceOTHours >= (double)s.FromHours && (double)attendanceOTHours <= (double)s.ToHours)
                     .ToList();
 
                 if (!applicableSlabs.Any())
@@ -118,7 +126,10 @@ namespace HIT.BLL.Services.Policy.AttendancePolicy
                         .ToList();
 
                     if (!applicableSlabs.Any())
-                        throw new Exception("No OT slab matches the attendance hours.");
+                    {
+                        _logger.LogWarning("[OT] No OT slab matches the attendance hours for AttendanceRecordId={AttendanceId}", dto.AttendanceRecordId);
+                        return new OTCalculationResponse { Success = false, Message = "No OT slab matches the attendance hours." };
+                    }
                 }
 
                 var slabToUse = applicableSlabs.First();
@@ -137,18 +148,14 @@ namespace HIT.BLL.Services.Policy.AttendancePolicy
                 double maxOTHours = (double)(slabToUse.MaxOTHours ?? 0);
                 decimal otRatePerHour = slabToUse.RatePerHour;
 
+                // Calculate OT with adjustments
                 var (allowedOTHours, extraOTHours, allowedOTAmount, extraOTAmount) =
-                    CalculateOTWithAdjustment(
-                        attendanceOTHours,
-                        maxOTHours,
-                        otRatePerHour,
-                        slabToUse.OverflowHandlingType,
-                        slabToUse.MultiplierValue
-                    );
+                    CalculateOTWithAdjustment(attendanceOTHours, maxOTHours, otRatePerHour, slabToUse.OverflowHandlingType, slabToUse.MultiplierValue);
 
                 var employee = await _employeeSalaryRepository.GetSalaryByEmployeeId(attendance.EmployeeId, companyId);
                 decimal basicSalary = employee?.BasicSalary ?? 0m;
 
+                // Bonus adjustment
                 decimal paymentAdjustmentAmount = 0;
                 if (extraOTHours > 0 && bonusPaymentAdjustmentId > 0)
                 {
@@ -174,8 +181,10 @@ namespace HIT.BLL.Services.Policy.AttendancePolicy
 
                 decimal totalOTAmount = allowedOTAmount + paymentAdjustmentAmount;
 
+                // Adjusted OT based on policy
                 OTAdjustedValues adjusted = await GetAdjustedOTFromPolicy(allowedOTHours, totalOTAmount, slabDto, basicSalary);
 
+                // Map to entity
                 var entity = new OTCalculation
                 {
                     EmployeeId = attendance.EmployeeId,
@@ -204,150 +213,41 @@ namespace HIT.BLL.Services.Policy.AttendancePolicy
                     IsWeekendOT = attendance.IsWeekend,
                     IsApproved = false,
                     IsProcessedToSalary = false,
-                    SalaryProcessId = null,
-                    SalaryPeriod = null,
                     CreatedBy = userId,
                     CreatedOn = DateTime.Now
                 };
 
-                // Use helper to insert or update OT
-                var otCalculationEntity = await InsertOrUpdateOTAsync(entity);
+                // Insert or update OT
+                var otCalculationEntity = await InsertOrUpdateOTAsync(entity, adjusted, paymentAdjustmentAmount);
 
-                await UpdateSalary(
-                    attendance.EmployeeId,
-                    attendance.AttendanceDate,
-                    allowedOTHours,
-                    otRatePerHour,
-                    allowedOTAmount,
-                    adjusted,
-                    specialAllowance: paymentAdjustmentAmount
-                );
+                _logger.LogInformation("[OT] OT calculation processed successfully for AttendanceRecordId={AttendanceId}, OTCalculationId={OTId}", dto.AttendanceRecordId, otCalculationEntity.OTCalculationId);
 
-                // 🔴 Updated CalculatedSalary logic for monthly OT
-                int month = attendance.AttendanceDate.Month;
-                int year = attendance.AttendanceDate.Year;
-
-                // Get all OT for employee/month
-                var monthlyOTs = await _repository.GetOTCalculationsByEmployeeAndMonthAsync(attendance.EmployeeId, month, year, companyId);
-                decimal totalMonthlyOTAmount = monthlyOTs.Sum(x => x.OTAmount);
-                decimal totalMonthlyOTHours = monthlyOTs.Sum(x => x.OTMinutes) / 60.0M;
-                decimal totalPaymentAdjustmentAmount = monthlyOTs.Sum(x => x.OverflowAmount ?? 0);
-
-                var calcSal = await _calculatedSalaryRepository.GetByEmployeeMonthYearAsync(attendance.EmployeeId, month, year, companyId);
-                if (calcSal != null)
-                {
-                    // Update existing record with monthly OT
-                    calcSal.OvertimeAmount = totalMonthlyOTAmount;
-                    calcSal.OvertimeHours = totalMonthlyOTHours;
-                    calcSal.OvertimeRate = otRatePerHour;
-                    calcSal.SpecialAllowance = totalPaymentAdjustmentAmount;
-
-                    calcSal.GrossEarnings =
-                        calcSal.BasicSalary +
-                        calcSal.HRA +
-                        calcSal.ConveyanceAllowance +
-                        calcSal.FixedAllowance +
-                        calcSal.Bonus +
-                        calcSal.Arrears +
-                        calcSal.OvertimeAmount +
-                        calcSal.LeaveEncashment +
-                        calcSal.SpecialAllowance;
-
-                    calcSal.TotalDeductions =
-                        calcSal.PFEmployee +
-                        calcSal.ESICEmployee +
-                        calcSal.ProfessionalTax +
-                        calcSal.TDS +
-                        calcSal.LoanRepayment +
-                        calcSal.OtherDeductions;
-
-                    calcSal.NetSalary = calcSal.GrossEarnings - calcSal.TotalDeductions;
-                    calcSal.UpdatedAt = DateTime.UtcNow;
-                    calcSal.UpdatedBy = userId;
-
-                    await _calculatedSalaryRepository.UpdateOTSummaryAsync(
-                        calcSal.CalculatedSalaryId,
-                        totalMonthlyOTHours,
-                        totalMonthlyOTAmount,
-                        totalPaymentAdjustmentAmount,
-                        userId
-                    );
-                }
-                else
-                {
-                    // Insert new record with monthly OT
-                    var newCalcSal = new CalculatedSalary
-                    {
-                        EmployeeId = attendance.EmployeeId,
-                        EmployeeCode = employee?.EmployeeCode ?? "",
-                        EmployeeName = employee?.EmployeeName ?? "",
-                        Month = month,
-                        Year = year,
-                        BasicSalary = basicSalary,
-                        HRA = employee?.HRA ?? 0,
-                        ConveyanceAllowance = employee?.ConveyanceAllowance ?? 0,
-                        FixedAllowance = employee?.FixedAllowance ?? 0,
-                        Bonus = 0,
-                        Arrears = 0,
-                        OvertimeHours = totalMonthlyOTHours,
-                        OvertimeRate = otRatePerHour,
-                        OvertimeAmount = totalMonthlyOTAmount,
-                        LeaveEncashment = 0,
-                        SpecialAllowance = totalPaymentAdjustmentAmount,
-                        PFEmployee = 0,
-                        ESICEmployee = 0,
-                        ProfessionalTax = 0,
-                        TDS = 0,
-                        LoanRepayment = 0,
-                        OtherDeductions = 0,
-                        GrossEarnings = 0, // will set below
-                        TotalDeductions = 0, // will set below
-                        CompanyId = companyId,
-                        CreatedAt = DateTime.UtcNow,
-                        CreatedBy = userId,
-                        StatusId = 1
-                    };
-                    newCalcSal.GrossEarnings =
-                        newCalcSal.BasicSalary +
-                        newCalcSal.HRA +
-                        newCalcSal.ConveyanceAllowance +
-                        newCalcSal.FixedAllowance +
-                        newCalcSal.Bonus +
-                        newCalcSal.Arrears +
-                        newCalcSal.OvertimeAmount +
-                        newCalcSal.LeaveEncashment +
-                        newCalcSal.SpecialAllowance;
-                    newCalcSal.TotalDeductions =
-                        newCalcSal.PFEmployee +
-                        newCalcSal.ESICEmployee +
-                        newCalcSal.ProfessionalTax +
-                        newCalcSal.TDS +
-                        newCalcSal.LoanRepayment +
-                        newCalcSal.OtherDeductions;
-                    newCalcSal.NetSalary = newCalcSal.GrossEarnings - newCalcSal.TotalDeductions;
-
-                    await _calculatedSalaryRepository.CreateCalculatedSalaryAsync(newCalcSal);
-                }
-
-                _logger.LogInformation("[DEBUG] Finished CreateOTCalculationAsync. OTCalculationId={OTId}", otCalculationEntity?.OTCalculationId ?? 0);
-
-                // Map response based on updated or inserted entity
-                return MapToResponse(otCalculationEntity, otCalculationEntity?.OTCalculationId ?? 0, adjusted);
+                return otCalculationEntity;
             }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "[OT] Error in CreateOTCalculationAsync for AttendanceRecordId={AttendanceId}", dto.AttendanceRecordId);
-                return new OTCalculationResponse { Success = false, Message = $"Error calculating OT: {ex.Message}" };
+                return new OTCalculationResponse
+                {
+                    Success = false,
+                    Message = "An error occurred while calculating OT. Please contact HR/Payroll."
+                };
             }
         }
+
+
 
 
         private double GetTotalMonthlyOTHours(IEnumerable<OTCalculation> monthlyOT)
         {
             return monthlyOT.Sum(x => x.OTMinutes) / 60.0;
         }
-        private async Task<OTCalculation?> InsertOrUpdateOTAsync(OTCalculation entity)
+        private async Task<OTCalculationResponse> InsertOrUpdateOTAsync(
+     OTCalculation entity,
+     OTAdjustedValues adjusted,
+     decimal specialAllowance)
         {
+            // 1️⃣ Fetch existing OT
             var existing = await _repository.GetOTByEmployeeAndDateAsync(
                 entity.EmployeeId,
                 entity.AttendanceDate,
@@ -355,31 +255,90 @@ namespace HIT.BLL.Services.Policy.AttendancePolicy
                 entity.CompanyId
             );
 
+            // Compute adjusted & overflow safely
+            entity.AdjustedOTMinutes = (int?)(adjusted.OTHours * 60);
+            entity.AdjustedOTAmount = adjusted.OTAmount;
+
+            // Explicit cast from double → decimal
+            entity.OverflowHours = (decimal?)Math.Max(0, (decimal)(entity.OTMinutes / 60.0) - (decimal)adjusted.OTHours);
+            entity.OverflowAmount = adjusted.OverflowAmount ?? 0m;
+
             if (existing != null)
             {
-                // ✅ ADD new values to old!
-                existing.OTMinutes += entity.OTMinutes;
-                existing.OTAmount += entity.OTAmount;
-                existing.AdjustedOTMinutes += entity.AdjustedOTMinutes;
-                existing.AdjustedOTAmount += entity.AdjustedOTAmount;
-                existing.OverflowHours = (existing.OverflowHours ?? 0) + (entity.OverflowHours ?? 0);
-                existing.OverflowAmount = (existing.OverflowAmount ?? 0) + (entity.OverflowAmount ?? 0);
+                // 🔥 Update existing OT
+                existing.OTMinutes = entity.OTMinutes;
+                existing.OTAmount = entity.OTAmount;
 
-                // Other updates as needed
+                existing.AdjustedOTMinutes = entity.AdjustedOTMinutes;
+                existing.AdjustedOTAmount = entity.AdjustedOTAmount;
+
+                existing.OverflowHours = entity.OverflowHours;
+                existing.OverflowAmount = entity.OverflowAmount;
+
+                existing.OTRateSlabId = entity.OTRateSlabId;
+                existing.OTRateType = entity.OTRateType;
                 existing.Notes = entity.Notes;
-                existing.UpdatedBy = entity.CreatedBy;
+
+                existing.UpdatedBy = GetCurrentUserId();
                 existing.UpdatedOn = DateTime.Now;
 
                 await _repository.UpdateOTCalculationAsync(existing);
-                return existing;
+                entity = existing;
+            }
+            else
+            {
+                // ➕ Insert new OT
+                entity.CreatedBy = GetCurrentUserId();
+                entity.CreatedOn = DateTime.Now;
+
+                var newId = await _repository.CreateOTCalculationRepositoryAsync(entity);
+                entity.OTCalculationId = newId;
             }
 
-            // If not exists, insert new
-            var newId = await _repository.CreateOTCalculationRepositoryAsync(entity);
-            entity.OTCalculationId = newId;
-            return entity;
-        }
+            // 2️⃣ Calculate overflow & bonus
+            double actualOTHours = (double)(entity.OTMinutes / 60.0);
+            double policyOTHours = adjusted.OTHours;
+            double overflowHours = Math.Max(0, actualOTHours - policyOTHours);
 
+            decimal cappedOTAmount = adjusted.OTAmount;
+            decimal overflowAmount = adjusted.OverflowAmount ?? 0m;
+            decimal bonus = cappedOTAmount + overflowAmount; // total bonus logic
+
+            // 3️⃣ Update salary table
+            await UpdateSalary(
+                entity.EmployeeId,
+                entity.AttendanceDate,
+                actualOTHours,
+                entity.OTRatePerHour.GetValueOrDefault(1m),
+                entity.OTAmount,
+                adjusted,
+                specialAllowance
+            );
+
+            // 4️⃣ Update calculated/daily salary for reporting
+            var calculatedSalary = await _calculatedSalaryRepository.GetByEmployeeMonthYearAsync(
+                entity.EmployeeId,
+                entity.AttendanceDate.Month,
+                entity.AttendanceDate.Year,
+                entity.CompanyId
+            );
+
+            if (calculatedSalary != null)
+            {
+                await _calculatedSalaryRepository.UpdateOTSummaryAsync(
+                    calculatedSalary.CalculatedSalaryId,
+                    (decimal)adjusted.OTHours,
+                    adjusted.OTAmount,
+                    specialAllowance, // optional: could replace with bonus if user selects
+                    bonus,            // ensure bonus is stored separately
+                    GetCurrentUserId()
+                );
+            }
+
+            // 5️⃣ Map to response safely
+            var response = MapToResponse(entity, entity.OTCalculationId, adjusted);
+            return response;
+        }
 
         private async Task<OTAdjustedValues> GetAdjustedOTFromPolicy(double actualHours, decimal actualAmount, OTRateSlabMasterResponse slab, decimal? basicSalary = null)
         {
@@ -464,32 +423,36 @@ namespace HIT.BLL.Services.Policy.AttendancePolicy
         }
 
         private (double allowedOTHours, double extraOTHours, decimal allowedOTAmount, decimal extraOTAmount)
-            CalculateOTWithAdjustment(double actualOTHours, double maxOTHours, decimal ratePerHour, string? overflowHandlingType, decimal? multiplier)
+      CalculateOTWithAdjustment(double actualOTHours, double maxOTHours, decimal ratePerHour, string? overflowHandlingType, decimal? multiplier)
         {
+            // Determine allowed and extra OT hours
             double allowedOTHours = Math.Min(actualOTHours, maxOTHours);
             double extraOTHours = Math.Max(0, actualOTHours - maxOTHours);
 
+            // Base OT amount
             decimal allowedOTAmount = (decimal)allowedOTHours * ratePerHour;
             decimal extraOTAmount = 0m;
 
+            // Handle overflow OT
             if (extraOTHours > 0 && !string.IsNullOrEmpty(overflowHandlingType))
             {
-                switch (overflowHandlingType.ToLower())
+                overflowHandlingType = overflowHandlingType.ToLowerInvariant();
+                extraOTAmount = overflowHandlingType switch
                 {
-                    case "bonus":
-                        extraOTAmount = (decimal)extraOTHours * ratePerHour * (multiplier ?? 1m);
-                        break;
-                    case "paymentadjustment":
-                        extraOTAmount = (decimal)extraOTHours * ratePerHour;
-                        break;
-                }
+                    "bonus" => (decimal)extraOTHours * ratePerHour * (multiplier ?? 1m),
+                    "paymentadjustment" => (decimal)extraOTHours * ratePerHour,
+                    _ => 0m
+                };
             }
 
-            _logger.LogInformation("[OT] Calculated OT: Allowed={AllowedHours}, Extra={ExtraHours}, AllowedAmt={AllowedAmt}, ExtraAmt={ExtraAmt}, OverflowType={HandlingType}",
-                allowedOTHours, extraOTHours, allowedOTAmount, extraOTAmount, overflowHandlingType ?? "None");
+            _logger.LogInformation(
+                "[OT] Calculated OT: Allowed={AllowedHours}, Extra={ExtraHours}, AllowedAmt={AllowedAmt}, ExtraAmt={ExtraAmt}, OverflowType={HandlingType}",
+                allowedOTHours, extraOTHours, allowedOTAmount, extraOTAmount, overflowHandlingType ?? "None"
+            );
 
             return (allowedOTHours, extraOTHours, allowedOTAmount, extraOTAmount);
         }
+
 
         public async Task<OTCalculationResponse?> GetRawOTByAttendanceAsync(int attendanceRecordId)
         {
@@ -713,6 +676,9 @@ namespace HIT.BLL.Services.Policy.AttendancePolicy
                 double policyOTHours = adjusted.OTHours;
                 double overflowHours = Math.Max(0, actualOTHours - policyOTHours);
 
+                // Calculate bonus based on adjusted OT + overflow (or your business logic)
+                decimal bonus = cappedOTAmount + overflowAmount;
+
                 await _salaryRepository.UpdateOTFieldsAsync(
                     salaryRecord.SalaryId,
                     (decimal)otHours,
@@ -722,13 +688,15 @@ namespace HIT.BLL.Services.Policy.AttendancePolicy
                     (decimal)adjusted.OTHours,
                     cappedOTAmount,
                     (decimal)overflowHours,
-                    overflowAmount
+                    overflowAmount,
+                    bonus // new bonus parameter
                 );
-                _logger.LogInformation("[DEBUG][UpdateSalary] SalaryId={SalaryId}, otHours={otHours}, otRate={otRate}, otAmount={otAmount}, specialAllowance={specialAllowance}, adjustedOTHours={adjusted.OTHours}, cappedOTAmount={cappedOTAmount}, overflowHours={overflowHours}, overflowAmount={overflowAmount}",
-    salaryRecord.SalaryId, otHours, otRate, otAmount, specialAllowance, adjusted.OTHours, cappedOTAmount, overflowHours, overflowAmount);
 
-                _logger.LogInformation("[OT] Salary updated with OT for EmployeeId={EmployeeId}, Month={Month}/{Year}. CappedOT={CappedOT}, Overflow={Overflow}",
-                    empId, date.Month, date.Year, cappedOTAmount, overflowAmount);
+                _logger.LogInformation("[DEBUG][UpdateSalary] SalaryId={SalaryId}, otHours={otHours}, otRate={otRate}, otAmount={otAmount}, specialAllowance={specialAllowance}, adjustedOTHours={adjusted.OTHours}, cappedOTAmount={cappedOTAmount}, overflowHours={overflowHours}, overflowAmount={overflowAmount}, bonus={bonus}",
+                    salaryRecord.SalaryId, otHours, otRate, otAmount, specialAllowance, adjusted.OTHours, cappedOTAmount, overflowHours, overflowAmount, bonus);
+
+                _logger.LogInformation("[OT] Salary updated with OT for EmployeeId={EmployeeId}, Month={Month}/{Year}. CappedOT={CappedOT}, Overflow={Overflow}, Bonus={Bonus}",
+                    empId, date.Month, date.Year, cappedOTAmount, overflowAmount, bonus);
             }
             catch (Exception ex)
             {
@@ -737,9 +705,10 @@ namespace HIT.BLL.Services.Policy.AttendancePolicy
             }
         }
 
+
         private OTCalculationResponse MapToResponse(OTCalculation entity, int newId, OTAdjustedValues adjusted)
         {
-            decimal ratePerHour = (decimal)(entity.OTRatePerHour > 0 ? entity.OTRatePerHour : 1m);
+            decimal ratePerHour = entity.OTRatePerHour.GetValueOrDefault(1m); // ✅ Safe nullable handling
 
             decimal? overflowHours = null;
             if (adjusted.OverflowAmount.HasValue && ratePerHour > 0)
@@ -760,7 +729,7 @@ namespace HIT.BLL.Services.Policy.AttendancePolicy
 
                 OTRateType = adjusted.OTRateType,
                 OTRatePerHour = ratePerHour,
-                OTMultiplier = (decimal)entity.OTMultiplier,
+                OTMultiplier = adjusted.OTMultiplier,
 
                 OTRateSlabId = entity.OTRateSlabId,
                 AdjustmentApplied = entity.AdjustmentApplied,
@@ -778,7 +747,6 @@ namespace HIT.BLL.Services.Policy.AttendancePolicy
             // 🔒 Role-based visibility
             if (string.Equals(currentRole, "SuperAdmin", StringComparison.OrdinalIgnoreCase))
             {
-                // ✅ SuperAdmin sees everything (raw + overflow)
                 response.OTMinutes = entity.OTMinutes;
                 response.OTAmount = entity.OTAmount;
                 response.AdjustedOTMinutes = (int?)(adjusted.OTHours * 60);
@@ -788,14 +756,12 @@ namespace HIT.BLL.Services.Policy.AttendancePolicy
                 response.OverflowAmount = adjusted.OverflowAmount;
                 response.OverflowHours = overflowHours;
                 response.Notes = adjusted.Notes;
-
-                _logger.LogInformation("[OT] SuperAdmin view: Full visibility for User={UserId}", GetCurrentUserId());
             }
             else
             {
-                // ✅ Admin/Other roles see clean adjusted OT only
-                response.OTMinutes = (int)(int?)(adjusted.OTHours * 60);
+                response.OTMinutes = (int)Math.Round(adjusted.OTHours * 60);
                 response.OTAmount = adjusted.OTAmount;
+
                 response.AdjustedOTMinutes = null;
                 response.AdjustedOTAmount = null;
                 response.MaxOTHours = null;
@@ -804,26 +770,81 @@ namespace HIT.BLL.Services.Policy.AttendancePolicy
                 response.OverflowHours = null;
                 response.Notes = "OT calculated as per company policy";
 
-                _logger.LogInformation("[OT] Admin/User view: Clean adjusted OT for User={UserId}, Role={Role}", GetCurrentUserId(), currentRole);
+                response.OTRateSlab = null;
+                response.OTRateSlabId = null;
+                response.OTRateType = null;
+                response.OTRatePerHour = 0;
+                response.OTMultiplier = 0;
             }
 
             return response;
         }
-      
 
-        private int GetCurrentCompanyId() =>
-            _tokenHelper.GetCompanyIdFromHttpContext(_httpContextAccessor.HttpContext)
-            ?? throw new UnauthorizedAccessException("Company context missing");
 
-        private int GetCurrentUserId()
+
+        public int GetCurrentCompanyId()
         {
-            var idClaim = _httpContextAccessor.HttpContext?.User?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-            return int.TryParse(idClaim, out int id)
-                ? id
-                : throw new UnauthorizedAccessException("User context missing");
+            try
+            {
+                var companyId = _tokenHelper.GetCompanyIdFromHttpContext(_httpContextAccessor.HttpContext);
+                if (!companyId.HasValue)
+                    throw new UnauthorizedAccessException("Company context missing");
+
+                return companyId.Value;
+            }
+            catch (Exception ex)
+            {
+                // Log if you have a logger
+                throw new UnauthorizedAccessException($"Failed to get company context: {ex.Message}", ex);
+            }
         }
 
-        private string GetCurrentUserRole() =>
-            _httpContextAccessor.HttpContext?.User?.FindFirst(ClaimTypes.Role)?.Value ?? "User";
+        public int GetCurrentUserId()
+        {
+            try
+            {
+                var idClaim = _httpContextAccessor.HttpContext?.User?.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+                if (!int.TryParse(idClaim, out int id))
+                    throw new UnauthorizedAccessException("User context missing");
+
+                return id;
+            }
+            catch (Exception ex)
+            {
+                throw new UnauthorizedAccessException($"Failed to get user context: {ex.Message}", ex);
+            }
+        }
+
+        public string GetCurrentUserRole()
+        {
+            try
+            {
+                var user = _httpContextAccessor.HttpContext?.User;
+                if (user == null)
+                    return "User"; // fallback if HttpContext is missing
+
+                // Try common role claim keys
+                var roleClaim = user.FindFirst(ClaimTypes.Role)
+                                ?? user.FindFirst("role")
+                                ?? user.FindFirst("Role");
+
+                if (roleClaim == null)
+                    return "User"; // fallback if no role claim found
+
+                // Normalize casing to handle "superadmin", "SuperAdmin", etc.
+                string role = roleClaim.Value.Trim().ToLowerInvariant();
+
+                return role switch
+                {
+                    "superadmin" => "SuperAdmin",
+                    "admin" => "Admin",
+                    _ => "User"
+                };
+            }
+            catch
+            {
+                return "User"; // safest fallback
+            }
+        }
     }
 }

@@ -105,21 +105,58 @@ namespace HIT.API.Controllers
 
         [HttpPost("forgot-password")]
         [ProducesResponseType(typeof(BaseResponse), 200)]
-        [ProducesResponseType(400)]
+        [ProducesResponseType(typeof(BaseResponse), 400)]
         public async Task<IActionResult> ForgotPassword([FromBody][Required] ForgotPasswordRequest request)
         {
-            var response = await _authService.ForgotPasswordAsync(request);
-            return Ok(response);
-        }
+            if (request == null || string.IsNullOrWhiteSpace(request.EmailOrPhone))
+                return BadRequest(new BaseResponse { Message = "Please provide a valid email or phone number." });
 
-        [HttpPost("verify-reset-otp")]
-        [ProducesResponseType(typeof(BaseResponseWithResetToken), 200)]
-        [ProducesResponseType(400)]
-        public async Task<IActionResult> VerifyResetOtp([FromBody][Required] OtpVerifyRequest request)
-        {
-            var result = await _authService.VerifyResetOtpAndGetTokenAsync(request);
-            return Ok(result);
+            try
+            {
+                var response = await _authService.ForgotPasswordAsync(request);
+                return Ok(response);
+            }
+            catch (UserNotFoundException ex)
+            {
+                // Custom user-friendly exception
+                return BadRequest(new BaseResponse { Message = ex.Message });
+            }
+            catch (InvalidOperationException ex)
+            {
+                return BadRequest(new BaseResponse { Message = $"Operation failed: {ex.Message}" });
+            }
+            catch (Exception ex)
+            {
+                // Log the actual exception for debugging
+                Console.WriteLine($"[ForgotPassword Error]: {ex}");
+                return BadRequest(new BaseResponse { Message = "Something went wrong. Please try again later." });
+            }
         }
+[HttpPost("verify-reset-otp")]
+[ProducesResponseType(typeof(BaseResponseWithResetToken), 200)]
+[ProducesResponseType(400)]
+public async Task<IActionResult> VerifyResetOtp([FromBody][Required] OtpVerifyRequest request)
+{
+    try
+    {
+        var result = await _authService.VerifyResetOtpAndGetTokenAsync(request);
+        return Ok(result);
+    }
+    catch (Exception ex)
+    {
+        // Log exception
+        _logger.LogError(ex, "Error verifying OTP for {EmailOrPhone}", request.EmailOrPhone);
+
+        // Return user-friendly response instead of 500
+        var response = new BaseResponseWithResetToken
+        {
+            Message = ex.Message ?? "Failed to verify OTP.",
+           
+        };
+
+        return BadRequest(response); // 400 instead of 500
+    }
+}
 
         [HttpPost("reset-password-with-token")]
         [ProducesResponseType(typeof(BaseResponse), 200)]
@@ -323,6 +360,84 @@ namespace HIT.API.Controllers
                 {
                     status = 500,
                     message = "An error occurred while fetching employees.",
+                    error = ex.InnerException?.Message ?? ex.Message
+                });
+            }
+        }
+
+        [HttpPost("add-user-from-employee")]
+        [Authorize(Roles = "SuperAdmin")]
+        [ProducesResponseType(typeof(CreateUserFromEmployeeResponse), 200)]
+        [ProducesResponseType(400)]
+        public async Task<IActionResult> AddUserFromEmployee([FromBody] CreateUserFromEmployeeRequest request)
+        {
+            _logger.LogInformation("🔥 AddUserFromEmployee hit | EmployeeId={EmployeeId}", request?.EmployeeId);
+
+            if (request == null || request.EmployeeId <= 0 )
+            {
+                _logger.LogWarning("⚠️ Invalid request payload for AddUserFromEmployee.");
+                return BadRequest(new
+                {
+                    success = false,
+                    message = "Invalid request data. EmployeeId and Password are required."
+                });
+            }
+
+            try
+            {
+                var response = await _authService.AddUserFromEmployeeAsync(request);
+
+                if (response == null)
+                {
+                    _logger.LogWarning("❌ AddUserFromEmployeeAsync returned null for EmployeeId={EmployeeId}",
+                        request.EmployeeId);
+
+                    return BadRequest(new
+                    {
+                        success = false,
+                        message = "Failed to create user from employee. Service returned no data."
+                    });
+                }
+
+                _logger.LogInformation("✅ User successfully created from employee. EmployeeId={EmployeeId}",
+                    request.EmployeeId);
+
+                return Ok(new
+                {
+                    success = true,
+                    message = "User successfully created from employee!",
+                    data = response
+                });
+            }
+            catch (UserNotFoundException ex)
+            {
+                _logger.LogWarning(ex, "❌ Employee not found for EmployeeId={EmployeeId}", request.EmployeeId);
+
+                return BadRequest(new
+                {
+                    success = false,
+                    message = ex.Message
+                });
+            }
+            catch (InvalidOperationException ex)
+            {
+                _logger.LogWarning(ex, "⚠️ Business rule failed for EmployeeId={EmployeeId}", request.EmployeeId);
+
+                return BadRequest(new
+                {
+                    success = false,
+                    message = ex.Message
+                });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "💀 Unexpected error in AddUserFromEmployee | EmployeeId={EmployeeId}",
+                    request.EmployeeId);
+
+                return StatusCode(500, new
+                {
+                    success = false,
+                    message = "Something went sideways while creating user from employee.",
                     error = ex.InnerException?.Message ?? ex.Message
                 });
             }

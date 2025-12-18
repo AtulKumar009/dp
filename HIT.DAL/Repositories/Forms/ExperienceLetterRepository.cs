@@ -1,101 +1,128 @@
 ﻿using Dapper;
-using HIT.DAL.db;
 using HIT.DAL.Interfaces.Forms;
 using HIT.DAL.Models.Forms.ExperienceLetterModel;
-using System;
 using System.Collections.Generic;
+using System.Data;
 using System.Linq;
 using System.Threading.Tasks;
 
 namespace HIT.DAL.Repositories.Forms
 {
-    public class ExperienceLetterRepository : BaseRepository, IExperienceLetterRepository
+    public class ExperienceLetterRepository : IExperienceLetterRepository
     {
-        public async Task<List<ExperienceLetter>> GetAllExperienceLetterAsync(int companyId)
+        private readonly IDbConnection _db;
+
+        public ExperienceLetterRepository(IDbConnection db)
         {
-            try
-            {
-                using var conn = DbContextHelper.GetConnection();
-                var query = "SELECT * FROM ExperienceLetter WHERE CompanyId = @CompanyId";
-                var result = await conn.QueryAsync<ExperienceLetter>(query, new { CompanyId = companyId });
-                return result.ToList();
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"[ERROR] GetAllExperienceLetterAsync failed: {ex.Message}");
-                throw;
-            }
+            _db = db;
         }
 
-        public async Task<int> CreateExperienceLetterAsync(ExperienceLetter experienceLetter)
+        // ✅ CREATE
+        public async Task<ExperienceLetter> AddAsync(
+            ExperienceLetter entity,
+            IDbTransaction? transaction = null)
         {
-            try
-            {
-                using var connection = DbContextHelper.GetConnection();
-                var parameters = new DynamicParameters();
-                parameters.Add("@OrganizationName", experienceLetter.OrganizationName);
-                parameters.Add("@OrganizationAddress", experienceLetter.OrganizationAddress);
-                parameters.Add("@EmployeeName", experienceLetter.EmployeeName);
-                parameters.Add("@FatherName", experienceLetter.FatherName);
-                parameters.Add("@Designation", experienceLetter.Designation);
-                parameters.Add("@Department", experienceLetter.Department);
-                parameters.Add("@StartDate", experienceLetter.StartDate);
-                parameters.Add("@EndDate", experienceLetter.EndDate);
-                parameters.Add("@IssueDate", experienceLetter.IssueDate);
-                parameters.Add("@Remark", experienceLetter.Remark);
-                parameters.Add("@ClosingRemark", experienceLetter.ClosingRemark);
-                parameters.Add("@FinalWish", experienceLetter.FinalWish);
-                parameters.Add("@AuthorizedPersonName", experienceLetter.AuthorizedPersonName);
-                parameters.Add("@AuthorizedDesignation", experienceLetter.AuthorizedDesignation);
-                parameters.Add("@DigitalSignatureUrl", experienceLetter.DigitalSignatureUrl);
-                parameters.Add("@CompanyLogoUrl", experienceLetter.CompanyLogoUrl);
-                parameters.Add("@CompanyId", experienceLetter.CompanyId);
-                parameters.Add("@CreatedBy", experienceLetter.CreatedBy);
-                parameters.Add("@CreatedOn", experienceLetter.CreatedOn);
-                parameters.Add("@UpdatedBy", experienceLetter.UpdatedBy);
-                parameters.Add("@UpdatedOn", experienceLetter.UpdatedOn);
-
-                string sql = @"
-INSERT INTO ExperienceLetter(
-    OrganizationName, OrganizationAddress, EmployeeName, FatherName, Designation, 
-    Department, StartDate, EndDate, IssueDate, Remark, ClosingRemark, 
-    FinalWish, AuthorizedPersonName, AuthorizedDesignation, DigitalSignatureUrl, CompanyLogoUrl, CompanyId,
-    CreatedBy, CreatedOn, UpdatedBy, UpdatedOn
+            const string sql = @"
+INSERT INTO ExperienceLetter
+(
+    EmployeeId,
+    EmployeeName,
+    Email,
+    FatherName,
+    Designation,
+    Department,
+    DateOfJoining,
+    LastWorkingDay,
+    Remarks,
+    ClosingRemarks,
+    FinalWish,
+    IssueDate,
+    AuthorizedPersonName,
+    PdfUrl,
+    CompanyId,
+    CreatedBy,
+    CreatedOn
 )
-OUTPUT INSERTED.ExperienceLetterId
-VALUES(
-    @OrganizationName, @OrganizationAddress, @EmployeeName, @FatherName, @Designation, 
-    @Department, @StartDate, @EndDate, @IssueDate, @Remark, @ClosingRemark, 
-    @FinalWish, @AuthorizedPersonName, @AuthorizedDesignation, @DigitalSignatureUrl, @CompanyLogoUrl, @CompanyId,
-    @CreatedBy, @CreatedOn, @UpdatedBy, @UpdatedOn
+VALUES
+(
+    @EmployeeId,
+    @EmployeeName,
+    @Email,
+    @FatherName,
+    @Designation,
+    @Department,
+    @DateOfJoining,
+    @LastWorkingDay,
+    @Remarks,
+    @ClosingRemarks,
+    @FinalWish,
+    @IssueDate,
+    @AuthorizedPersonName,
+    @PdfUrl,
+    @CompanyId,
+    @CreatedBy,
+    @CreatedOn
 );
+
+SELECT CAST(SCOPE_IDENTITY() AS INT);
 ";
 
-                return await connection.ExecuteScalarAsync<int>(sql, parameters);
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine("[ERROR] CreateExperienceLetterAsync failed: " + ex.Message);
-                throw;
-            }
+            entity.ExperienceLetterId = await _db.ExecuteScalarAsync<int>(
+                sql, entity, transaction);
+
+            return entity;
         }
 
-        public async Task<ExperienceLetter> GetExperienceLetterByIdAsync(int experienceLetterId, int companyId)
+        // ✅ GET BY ID
+        public async Task<ExperienceLetter?> GetByIdAsync(int id, int companyId)
         {
-            try
-            {
-                using var connection = DbContextHelper.GetConnection();
-                string sql = @"
-SELECT * FROM ExperienceLetter 
-WHERE ExperienceLetterId = @ExperienceLetterId AND IsActive = 1 AND CompanyId = @CompanyId
+            const string sql = @"
+SELECT *
+FROM ExperienceLetter
+WHERE ExperienceLetterId = @ExperienceLetterId
+  AND CompanyId = @CompanyId;
 ";
-                return await connection.QueryFirstOrDefaultAsync<ExperienceLetter>(sql, new { ExperienceLetterId = experienceLetterId, CompanyId = companyId });
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine("[ERROR] GetExperienceLetterByIdAsync failed: " + ex.Message);
-                throw;
-            }
+
+            return await _db.QueryFirstOrDefaultAsync<ExperienceLetter>(
+                sql,
+                new { ExperienceLetterId = id, CompanyId = companyId });
+        }
+
+        // ✅ GET ALL
+        public async Task<List<ExperienceLetter>> GetAllAsync(int companyId)
+        {
+            const string sql = @"
+SELECT *
+FROM ExperienceLetter
+WHERE CompanyId = @CompanyId
+ORDER BY ExperienceLetterId DESC;
+";
+
+            var result = await _db.QueryAsync<ExperienceLetter>(
+                sql,
+                new { CompanyId = companyId });
+
+            return result.AsList();
+        }
+
+        // ✅ DELETE
+        public async Task<bool> DeleteAsync(
+            int id,
+            int companyId,
+            IDbTransaction? transaction = null)
+        {
+            const string sql = @"
+DELETE FROM ExperienceLetter
+WHERE ExperienceLetterId = @ExperienceLetterId
+  AND CompanyId = @CompanyId;
+";
+
+            var rows = await _db.ExecuteAsync(
+                sql,
+                new { ExperienceLetterId = id, CompanyId = companyId },
+                transaction);
+
+            return rows > 0;
         }
     }
 }

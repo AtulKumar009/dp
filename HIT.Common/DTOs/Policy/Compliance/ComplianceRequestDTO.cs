@@ -12,7 +12,6 @@ namespace HIT.Common.DTOs.Policy.Compliance
         public string ComplianceCode { get; set; }
         public bool IsEnabled { get; set; }
         public string Description { get; set; }
-        public string CreatedBy { get; set; }
         public string ApplicableStates { get; set; }
         public int RuleCount { get; set; }
         public string? Status { get; set; }

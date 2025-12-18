@@ -158,6 +158,8 @@ namespace HIT.DAL.Repositories.OD
             try
             {
                 using var connection = DbContextHelper.GetConnection();
+                if (connection.State != System.Data.ConnectionState.Open)
+                    connection.Open();
                 using var transaction = connection.BeginTransaction(); // 🔐 ensure atomic insert
 
                 // Step 1️⃣ - Insert into OnDuty table

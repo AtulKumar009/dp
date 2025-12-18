@@ -14,6 +14,7 @@ namespace HIT.DAL.Interfaces
     public interface IEmployeeRepository
     {
         Task<int> CreateAsync(Employee employee);
+        Task<List<Employee>> GetAllByCompanyAsync(int companyId);
         Task<Employee?> GetByIdAsync(int id);
         Task<List<Employee>> GetAllAsync();
         Task<bool> UpdateAsync(Employee employee);         
@@ -27,7 +28,33 @@ namespace HIT.DAL.Interfaces
         Task<Employee> GetByIdAsync(int id, int companyId);
         Task<EmployeeBasic> GetEmployeeBasicAsync(int id, int companyId);
 
+        Task<int> CreateProfileImageforEmployee(EmployeeImage employeeImage);
 
+        // Create / Replace profile image
+
+        // Get active image (Profile, PAN, etc.)
+        Task<EmployeeImage?> GetActiveEmployeeImageAsync(
+            int employeeId,
+            string imageCategory);
+
+        // Get all images of an employee (HR view)
+        Task<List<EmployeeImage>> GetEmployeeImagesAsync(
+            int employeeId);
+
+        // Update image URL (rare, but needed)
+        Task<bool> UpdateEmployeeImageAsync(
+            int employeeImageId,
+            string imageUrl,
+            int updatedBy);
+
+        // Soft delete / deactivate image
+        Task<bool> DeactivateEmployeeImageAsync(
+            int employeeImageId,
+            int updatedBy);
+
+        Task<List<EmployeeImage>> GetActiveEmployeeImagesByEmployeeIdsAsync(
+    IEnumerable<int> employeeIds,
+    string imageCategory);
 
 
 

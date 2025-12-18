@@ -114,7 +114,6 @@ SELECT CAST(SCOPE_IDENTITY() as int);
                 await InsertMapping("AttendancePolicy_ComplianceRule", model.ComplianceRuleIds, "ComplianceRuleDetail", "ComplianceRuleDetailId");
                 await InsertMapping("AttendancePolicy_LeaveType", model.LeaveTypeIds, "LeaveTypeMaster", "LeaveTypeId");
                 await InsertMapping("AttendancePolicy_HolidayList", model.HolidayListIds, "HolidayListMaster", "HolidayId");
-                await InsertMapping("AttendancePolicy_BonusPolicy", model.BonusPolicyIds, "BonusPolicyMaster", "BonusPolicyId");
 
 
 

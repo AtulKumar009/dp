@@ -1,5 +1,9 @@
-﻿using HIT.BLL.Interfaces.Forms;
+﻿using HIT.BLL.Interfaces;
+using HIT.BLL.Interfaces.Forms;
+using HIT.Common.DTOs.Forms;
 using HIT.Common.DTOs.Forms.IncrementLetterDTO;
+using HIT.Common.Interfaces;
+using HIT.Common.Model;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using System;
@@ -13,65 +17,134 @@ namespace HIT.API.Controllers.Forms
     [Authorize] // Ensure only authenticated users can access
     public class IncrementLetterController : ControllerBase
     {
-        private readonly IIncrementLetterService _incrementLetterService;
+        private readonly IIncrementLetterService _service;
+        private readonly ICloudinaryService _cloudinary;
+        private readonly IEmailService _emailService;
 
-        public IncrementLetterController(IIncrementLetterService incrementLetterService)
+        public IncrementLetterController(
+    IIncrementLetterService service,
+    ICloudinaryService cloudinary,
+    IEmailService emailService)
         {
-            _incrementLetterService = incrementLetterService;
+            _service = service;
+            _cloudinary = cloudinary;
+            _emailService = emailService;
         }
 
-        // POST: api/IncrementLetter
-        [HttpPost]
-        public async Task<IActionResult> CreateIncrementLetter([FromBody] IncrementLetterRequestDTO request)
+        [HttpPost("create")]
+        public async Task<IActionResult> Create([FromForm] IncrementLetterRequestDTO dto)
         {
-            if (request == null)
-                return BadRequest("Request cannot be null.");
+            string? pdfUrl = null;
+            byte[]? fileBytes = null;
+            string? fileName = null;
+            string? contentType = null;
 
-            try
+            // 📄 Upload Increment Letter PDF
+            if (dto.File != null)
             {
-                var result = await _incrementLetterService.CreateIncrementLetterAsync(request);
-                return Ok(result);
+                using var ms = new MemoryStream();
+                await dto.File.CopyToAsync(ms);
+
+                fileBytes = ms.ToArray();
+                fileName = dto.File.FileName;
+                contentType = dto.File.ContentType;
+
+                using var stream = new MemoryStream(fileBytes);
+                pdfUrl = await _cloudinary.UploadFileAsync(
+                    stream,
+                    fileName,
+                    "increment-letters"
+                );
             }
-            catch (Exception ex)
+
+            // 🧾 Save Increment Letter
+            var result = await _service.CreateAsync(dto, pdfUrl);
+
+            // 📧 SEND Increment Letter EMAIL
+            if (!string.IsNullOrWhiteSpace(dto.Email) && fileBytes != null)
             {
-                Console.WriteLine("[ERROR] IncrementLetterController.CreateIncrementLetter: " + ex.Message);
-                return StatusCode(500, "Failed to create increment letter.");
+                var emailBody = $@"
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset='UTF-8'>
+</head>
+<body style='font-family: Arial, Helvetica, sans-serif; color:#333; line-height:1.6;'>
+
+    <p>Dear <strong>{dto.EmployeeName}</strong>,</p>
+
+    <p>
+        We are pleased to inform you that your performance and contribution
+        to the organization have been recognized.
+    </p>
+
+    <p>
+        Please find attached your <strong>Increment Letter</strong>, which outlines
+        the revised salary structure effective from 
+        <strong>{dto.EffectiveFrom:dd MMM yyyy}</strong>.
+    </p>
+
+    <p>
+        Should you have any questions or need clarification,
+        please feel free to reach out to the HR department.
+    </p>
+
+    <p>
+        Congratulations, and we look forward to your continued success with us.
+    </p>
+
+    <br/>
+
+    <p>
+        Warm regards,<br/>
+        <strong>HR Team</strong><br/>
+        Company HR Department
+    </p>
+
+    <hr style='margin-top:30px;' />
+
+    <p style='font-size:12px; color:#777;'>
+        This is a system-generated email. Please do not reply directly.
+    </p>
+
+</body>
+</html>";
+
+                await _emailService.SendEmailWithAttachmentsAsync(
+                    dto.Email,
+                    "Increment Letter – Salary Revision",
+                    emailBody,
+                    new List<EmailAttachment>
+                    {
+                        new EmailAttachment
+                        {
+                            FileName = fileName!,
+                            FileBytes = fileBytes,
+                            ContentType = contentType!
+                        }
+                    },
+                    isHtml: true
+                );
             }
+
+            return Ok(result);
         }
 
-        // GET: api/IncrementLetter/{id}
-        [HttpGet("{id:int}")]
-        public async Task<IActionResult> GetIncrementLetterById(int id)
-        {
-            try
-            {
-                var result = await _incrementLetterService.GetIncrementLetterByIdAsync(id);
-                if (result == null)
-                    return NotFound("Increment letter not found.");
 
-                return Ok(result);
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine("[ERROR] IncrementLetterController.GetIncrementLetterById: " + ex.Message);
-                return StatusCode(500, "Failed to fetch increment letter.");
-            }
+        [HttpGet("{id}")]
+        public async Task<IActionResult> Get(int id)
+        {
+            var result = await _service.GetByIdAsync(id);
+            return result == null ? NotFound() : Ok(result);
         }
 
-        // GET: api/IncrementLetter
-        [HttpGet]
-        public async Task<IActionResult> GetAllIncrementLetters()
-        {
-            try
-            {
-                var result = await _incrementLetterService.GetAllIncrementLettersAsync();
-                return Ok(result);
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine("[ERROR] IncrementLetterController.GetAllIncrementLetters: " + ex.Message);
-                return StatusCode(500, "Failed to fetch increment letters.");
-            }
-        }
+        [HttpGet("all")]
+        public async Task<IActionResult> GetAll()
+            => Ok(await _service.GetAllAsync());
+
+
+        [HttpDelete("{id}")]
+        public async Task<IActionResult> Delete(int id)
+            => Ok(await _service.DeleteAsync(id));
     }
 }

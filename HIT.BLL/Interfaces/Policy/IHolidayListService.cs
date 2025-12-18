@@ -18,5 +18,7 @@ namespace HIT.BLL.Interfaces.Policy
        // Task<HolidayListMaster> GetHolidayByDateAsync(DateTime date);
         
         Task<HolidayListMaster?> GetHolidayByDateAsync(DateTime holidayDate);
+        Task<List<HolidayListMaster>> ImportHolidaysFromExcelAsync(Stream fileStream);
+        Task<byte[]> ExportHolidaysToExcelAsync();
     }
 }

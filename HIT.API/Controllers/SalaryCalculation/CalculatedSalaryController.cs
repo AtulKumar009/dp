@@ -102,5 +102,39 @@ namespace HIT.API.Controllers.SalaryCalculation
                 return StatusCode(500, new { message = $"Error fetching salary: {ex.Message}" });
             }
         }
+
+        // ------------------ Calculate Salary From Attendance ------------------
+        [HttpPost("CalculateFromAttendance")]
+        public async Task<IActionResult> CalculateFromAttendance(
+            [FromQuery] int month,
+            [FromQuery] int year
+           )
+        {
+            if (month <= 0 || month > 12)
+                return BadRequest(new { message = "Month must be between 1 and 12." });
+
+            if (year <= 2000)
+                return BadRequest(new { message = "Invalid year provided." });
+
+          
+
+            try
+            {
+                var result = await _calculatedSalaryService.CalculateSalaryFromAttendanceAsync(month, year);
+
+                return Ok(new
+                {
+                    message = $"Salary calculated successfully from attendance for {result.Count} employees",
+                    data = result
+                });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new
+                {
+                    message = $"Error calculating salary from attendance: {ex.Message}"
+                });
+            }
+        }
     }
 }

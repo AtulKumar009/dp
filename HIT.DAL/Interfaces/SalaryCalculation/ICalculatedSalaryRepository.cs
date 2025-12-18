@@ -20,12 +20,13 @@ namespace HIT.DAL.Interfaces.SalaryCalculation
         Task<int> UpdatePFEmployeeAsync(int calculatedSalaryId, decimal pfEmployee, decimal totalDeductions, decimal netSalary, int updatedBy);
         Task<bool> ExistsByEmployeeAndDateAsync(int employeeId, DateTime date, int companyId);
         Task<int> UpdateOTSummaryAsync(
-    int calculatedSalaryId,
-    decimal overtimeHours,
-    decimal overtimeAmount,
-    decimal specialAllowance,
-    int updatedBy
-);
+      int calculatedSalaryId,
+      decimal overtimeHours,
+      decimal overtimeAmount,
+      decimal specialAllowance,
+      decimal bonus,
+      int updatedBy
+  );
 
 
     }

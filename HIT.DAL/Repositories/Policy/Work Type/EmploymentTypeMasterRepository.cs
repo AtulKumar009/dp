@@ -2,6 +2,7 @@
 using HIT.DAL.db;
 using HIT.DAL.Interfaces.Policy.Work_Type;
 using HIT.DAL.Models.Policy.Work_Type;
+using Microsoft.Extensions.Logging;
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
@@ -10,6 +11,13 @@ namespace HIT.DAL.Repositories.Policy.Work_Type
 {
     public class EmploymentTypeMasterRepository : IEmploymentTypeMasterRepository
     {
+
+        private readonly ILogger<EmploymentTypeMasterRepository> _logger;
+
+        public EmploymentTypeMasterRepository(ILogger<EmploymentTypeMasterRepository> logger)
+        {
+            _logger = logger;
+        }
         public async Task<int> CreateEmploymentTypeAsync(EmploymentTypeMaster employmentType)
         {
             try
@@ -40,14 +48,23 @@ namespace HIT.DAL.Repositories.Policy.Work_Type
 
         public async Task<IEnumerable<EmploymentTypeMaster>> GetAllEmploymentTypesAsync(int companyId)
         {
+            _logger.LogInformation("Fetching all employment types for CompanyId={CompanyId}", companyId);
+
             try
             {
                 using var connection = DbContextHelper.GetConnection();
                 var sql = "SELECT * FROM EmploymentTypeMaster WHERE CompanyId = @CompanyId ORDER BY CreatedAt DESC";
-                return await connection.QueryAsync<EmploymentTypeMaster>(sql, new { CompanyId = companyId });
+
+                var list = await connection.QueryAsync<EmploymentTypeMaster>(sql, new { CompanyId = companyId });
+
+                int count = list?.AsList().Count ?? 0;
+                _logger.LogInformation("Fetched {Count} employment type(s) for CompanyId={CompanyId}", count, companyId);
+
+                return list;
             }
             catch (Exception ex)
             {
+                _logger.LogError(ex, "Error fetching employment types for CompanyId={CompanyId}", companyId);
                 throw new Exception("Error fetching employment types: " + ex.Message, ex);
             }
         }

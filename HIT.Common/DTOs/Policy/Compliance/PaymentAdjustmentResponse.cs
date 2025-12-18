@@ -14,10 +14,10 @@ namespace HIT.Common.DTOs.Policy.Compliance
 
         public int? ComplianceId { get; set; }                        // FK to ComplianceMaster (optional)
 
-        public int? OTRateSlabId { get; set; }
 
         // FK to link with OT slab if needed
 
+        public int CompanyId { get; set; }
 
 
         public decimal MaxAllowedAmount { get; set; }                 // Max cap on this payment component

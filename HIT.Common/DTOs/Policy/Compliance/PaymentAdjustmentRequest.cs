@@ -14,7 +14,6 @@ namespace HIT.Common.DTOs.Policy.Compliance
 
         public int? ComplianceId { get; set; }                        // FK to ComplianceMaster (optional)
 
-        public int? OTRateSlabId { get; set; }
 
      
 

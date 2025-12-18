@@ -10,6 +10,7 @@ namespace HIT.BLL.Interfaces
     public interface IAuthService
     {
         Task<SignupResponse> SignupAsync(SignupRequest request);
+        Task<CreateUserFromEmployeeResponse> AddUserFromEmployeeAsync(CreateUserFromEmployeeRequest request);
         Task<AuthResponse> VerifyOtpAsync(OtpVerifyRequest request); // still needed for signup flow
         Task<BaseResponse> ForgotPasswordAsync(ForgotPasswordRequest request);
         Task<UserLoginResponse> SuperAdminCreateUserAsync(SuperAdminCreateUserRequest request);
